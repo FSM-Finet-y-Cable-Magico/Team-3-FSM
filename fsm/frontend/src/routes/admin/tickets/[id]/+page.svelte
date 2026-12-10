@@ -348,8 +348,15 @@
           <option value="REPARACION">Reparación</option>
           <option value="REEMPLAZO">Reemplazo</option>
           <option value="PREVENTIVO">Preventivo</option>
+          <option value="BAJA">Baja (retiro de equipos)</option>
         </select>
       </label>
+      {#if tipoOt === 'BAJA'}
+        <p class="text-xs text-slate-600">
+          El técnico retira los equipos y deja al cliente sin servicio. Al aprobar el cierre se libera su puerto y el CRM recibe
+          el aviso para dar la baja oficial.
+        </p>
+      {/if}
       <label class="block text-xs font-medium text-slate-600">Técnico (opcional)
         <select bind:value={idTecnico} class="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
           <option value="">Asignar después</option>
@@ -361,6 +368,8 @@
       <label class="block text-xs font-medium text-slate-600">Indicaciones para el técnico
         <textarea bind:value={indicaciones} rows={3} maxlength={500} class="mt-1 w-full border rounded-lg px-3 py-2 text-sm resize-none"></textarea>
       </label>
+      <!-- El aviso de la pagina queda detras del fondo oscuro: se repite aca. -->
+      {#if error}<p class="text-sm text-red-700" role="alert">{error}</p>{/if}
       <div class="flex gap-3">
         <button onclick={() => (mostrarDerivar = false)} class="flex-1 btn btn-secundario text-sm">Volver</button>
         <button onclick={derivar} disabled={ocupado} class="flex-1 btn btn-primario text-sm">{ocupado ? 'Creando...' : 'Crear OT'}</button>

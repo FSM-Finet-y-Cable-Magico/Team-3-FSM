@@ -76,6 +76,16 @@ describe('construirPayloadCierre', () => {
     });
   });
 
+  it('una BAJA derivada de un ticket lleva ese ticket, para que el CRM ubique su baja', () => {
+    const p = construirPayloadCierre(fila({ tipo_ot: 'BAJA', id_ticket: 42, solicitud_baja: null } as any));
+    expect(p.id_ticket_externo).toBe(42);
+  });
+
+  it('una OT que no es BAJA no manda su ticket, aunque haya nacido de uno', () => {
+    const p = construirPayloadCierre(fila({ tipo_ot: 'REPARACION', id_ticket: 42 } as any));
+    expect(p.id_ticket_externo).toBeNull();
+  });
+
   it('una OT pedida por G8 lleva su correlacion (P0-c)', () => {
     const p = construirPayloadCierre(
       fila({
