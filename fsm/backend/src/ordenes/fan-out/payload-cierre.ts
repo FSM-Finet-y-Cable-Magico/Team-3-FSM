@@ -209,6 +209,10 @@ export function construirPayloadCierre(ot: OtParaPayload): PayloadCierre {
     id_cliente_externo: baja?.id_cliente_externo ?? null,
     id_servicio: baja?.id_servicio_externo ?? null,
     id_solicitud_retiro: baja?.id_solicitud_retiro_externa ?? null,
-    id_ticket_externo: baja?.id_ticket_externo ?? null,
+    // Una BAJA derivada de un ticket de termino de servicio no tiene solicitud
+    // del CRM: el ticket es lo que le permite al CRM ubicar la baja pendiente.
+    // La tabla `ticket` es la misma para los dos, asi que el id es el suyo.
+    id_ticket_externo:
+      baja?.id_ticket_externo ?? (ot.tipo_ot === TIPO_OT_BAJA ? ot.id_ticket : null) ?? null,
   };
 }

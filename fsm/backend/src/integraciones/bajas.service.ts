@@ -12,7 +12,7 @@ import type { ApiScope } from '../common/guards/api-key.guard.js';
 import { variantesRut } from '../common/utils/rut.util.js';
 import { TIPO_OT_BAJA } from '../ordenes/fan-out/momento-fan-out.js';
 import { hashSolicitud } from './instalaciones.service.js';
-import { ESTADO_PUERTO } from '../planta-externa/dto/editar-topologia.dto.js';
+import { cajaDelCliente, rechazarSiHayBajaActiva } from '../ordenes/baja-del-cliente.js';
 import type { CancelarBajaDto, SolicitudBajaDto } from './dto/solicitud-baja.dto.js';
 
 /** Unico grupo que puede pedir retiros: el CRM (acuerdo G8↔G3). */
@@ -32,15 +32,6 @@ export const ESTADO_SOLICITUD_BAJA_CANCELADA = 'CANCELADA';
  * ocurrio detras de un estado que dice que no ocurrio.
  */
 export const ESTADOS_CANCELABLES = ['PENDIENTE', 'ASIGNADA', 'EN_CURSO', 'PENDIENTE_CLIENTE_AUSENTE'];
-
-/** Una OT de baja sigue viva mientras no se complete ni se cancele. */
-const ESTADOS_BAJA_ACTIVA = [
-  'PENDIENTE',
-  'ASIGNADA',
-  'EN_CURSO',
-  'PENDIENTE_CLIENTE_AUSENTE',
-  'PENDIENTE_APROBACION',
-];
 
 /**
  * Compara comunas sin que una tilde o una mayuscula provoquen un rechazo.
@@ -134,26 +125,10 @@ export class BajasService {
     const direccion = cliente.direcciones[0];
     this.validarDireccion(dto, direccion);
 
-    const activa = await this.prisma.orden_trabajo.findFirst({
-      where: {
-        id_empresa: dto.id_empresa,
-        id_cliente: cliente.id_cliente,
-        tipo_ot: TIPO_OT_BAJA,
-        estado: { in: ESTADOS_BAJA_ACTIVA },
-      },
-      select: { id_ot: true, estado: true },
-    });
-    if (activa) {
-      throw new ConflictException({
-        codigo: 'OT_BAJA_ACTIVA',
-        message: `El cliente ya tiene la OT de baja ${activa.id_ot} en ${activa.estado}`,
-        id_ot: activa.id_ot,
-        estado: activa.estado,
-      });
-    }
+    await rechazarSiHayBajaActiva(this.prisma, cliente.id_cliente, dto.id_empresa);
 
     // Sin la caja, aprobar el retiro no libera el puerto: `moverPuerto` la necesita.
-    const id_caja_nap = await this.cajaDelCliente(cliente.id_cliente, dto.id_empresa);
+    const id_caja_nap = await cajaDelCliente(this.prisma, cliente.id_cliente, dto.id_empresa);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -348,29 +323,6 @@ export class BajasService {
           `("${direccion.comuna}"). Verificar que el servicio sea el correcto.`,
       });
     }
-  }
-
-  /**
-   * La caja del cliente. Primero la de su puerto OCUPADO: es la que
-   * `moverPuerto('desconectar')` libera al aprobar el retiro, y si SmartOLT dice
-   * otra caja, usar esa dejaria el puerto ocupado. Si no tiene puerto, la que
-   * mas se repite entre sus ONT. Null si no se sabe; la OT sale igual, como antes.
-   */
-  private async cajaDelCliente(id_cliente: number, id_empresa: number): Promise<number | null> {
-    const puerto = await this.prisma.puerto_nap.findFirst({
-      where: { id_cliente_asociado: id_cliente, estado: ESTADO_PUERTO.OCUPADO, id_caja_nap: { not: null } },
-      orderBy: { id_puerto: 'asc' },
-      select: { id_caja_nap: true },
-    });
-    if (puerto?.id_caja_nap != null) return puerto.id_caja_nap;
-    const onts = await this.prisma.registro_ont.findMany({
-      where: { id_cliente, id_empresa, id_caja_nap: { not: null } },
-      select: { id_caja_nap: true },
-    });
-    if (onts.length === 0) return null;
-    const veces = new Map<number, number>();
-    for (const o of onts) veces.set(o.id_caja_nap!, (veces.get(o.id_caja_nap!) ?? 0) + 1);
-    return [...veces].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
   }
 
   private buscar(request_id: string) {

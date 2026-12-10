@@ -61,12 +61,14 @@ export class ResolverTicketDto {
 }
 
 /**
- * CU-30: derivar el ticket a una OT de terreno. Solo tipos de OT que resuelven
- * un problema de servicio: una instalacion o una baja no nacen de un reclamo.
+ * CU-30: derivar el ticket a una OT de terreno. Una instalacion no nace de un
+ * ticket. Una BAJA si: un ticket de termino de servicio se deriva al retiro de
+ * los equipos, y el CRM da la baja oficial al recibir el aviso del cierre
+ * aprobado, que lleva el ticket en `id_ticket_externo`.
  */
 export class EscalarTicketDto {
   @IsOptional()
-  @IsIn(['REPARACION', 'REEMPLAZO', 'PREVENTIVO'])
+  @IsIn(['REPARACION', 'REEMPLAZO', 'PREVENTIVO', 'BAJA'])
   tipo_ot?: string;
 
   @IsOptional()

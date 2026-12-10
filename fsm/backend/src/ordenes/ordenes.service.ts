@@ -6,6 +6,7 @@ import { ReparacionesRecurrentesService } from './reparaciones-recurrentes.servi
 import { ESTADO_SIN_REAGENDAR, SinReagendarService, superaElUmbral } from './sin-reagendar.service.js';
 import { validarRut, variantesRut } from '../common/utils/rut.util.js';
 import { CrearOtDto } from './dto/crear-ot.dto.js';
+import { cajaDelCliente, rechazarSiHayBajaActiva } from './baja-del-cliente.js';
 import { AsignarTecnicoDto } from './dto/asignar-tecnico.dto.js';
 import { ReasignarTecnicoDto } from './dto/reasignar-tecnico.dto.js';
 import { CambiarPrioridadDto } from './dto/cambiar-prioridad.dto.js';
@@ -227,6 +228,15 @@ export class OrdenesService {
       puerto = p;
     }
 
+    // Una BAJA creada aca (al derivar un ticket de termino de servicio) sigue
+    // las mismas reglas que la que pide el CRM: una por cliente, y con la caja
+    // del cliente para que aprobar el retiro libere su puerto.
+    let id_caja_baja: number | null = null;
+    if (dto.tipo_ot === TIPO_OT_BAJA) {
+      await rechazarSiHayBajaActiva(this.prisma, cliente.id_cliente, id_empresa);
+      id_caja_baja = await cajaDelCliente(this.prisma, cliente.id_cliente, id_empresa);
+    }
+
     // CU-35, excepcion 2: la direccion es de un cliente en ROJO. No bloquea:
     // la OT se crea y vuelve con la advertencia para verificar la identidad.
     const advertencia_lista_roja =
@@ -243,6 +253,7 @@ export class OrdenesService {
           id_direccion,
           id_ticket: opciones.id_ticket ?? null,
           ...(puerto && { id_caja_nap: puerto.id_caja_nap }),
+          ...(id_caja_baja != null && { id_caja_nap: id_caja_baja }),
           tipo_ot: dto.tipo_ot,
           prioridad: dto.prioridad ?? 'MEDIA',
           estado,
