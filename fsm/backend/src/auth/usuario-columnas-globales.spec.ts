@@ -7,9 +7,13 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+/** Acceso que entrega la regla de SC-168; aca no es lo que se prueba. */
+const ACCESO_TECNICO = { permitido: true, perfil: 'TECNICO', id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' } as const;
 
 /**
  * La tabla `usuario` de la base global tiene columnas que el FSM no conocia
@@ -51,6 +55,7 @@ describe('crear usuario con las columnas de la base global', () => {
     const mod = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         { provide: JwtService, useValue: {} },
         {
           provide: PrismaService,
@@ -139,10 +144,13 @@ describe('cuentas de la base global al entrar', () => {
     fila = {
       id_usuario: 7, id_empresa: 1, nombre_usuario: 'tecnico.prueba1', password_hash: HASH,
       activo: true, es_password_temporal: false, debe_cambiar_password: false, fecha_eliminacion: null,
+      acceso_pendiente: false, version_sesion: 0, roles: [{ rol: { nombre_rol: 'Terreno' } }], gestion_accesos: null,
     };
     const mod = await Test.createTestingModule({
       providers: [
         AuthService,
+        // La regla real de SC-168: lo que se prueba es como lee la fila.
+        AccesoTerrenoService,
         JwtStrategy,
         { provide: JwtService, useValue: { sign: () => 'token' } },
         { provide: ConfigService, useValue: { get: () => 'secreto-de-prueba', getOrThrow: () => 'secreto-de-prueba' } },
@@ -154,6 +162,10 @@ describe('cuentas de la base global al entrar', () => {
             usuario_rol: { findFirst: jest.fn(async () => ({ rol: { nombre_rol: 'Terreno' } })) },
             empresa: { findUnique: jest.fn(async () => ({ id_empresa: 1 })) },
             log_auditoria: { create: jest.fn(async () => ({})) },
+            // SC-168: el cambio de clave va en una transaccion.
+            $transaction: jest.fn(async (fn: (tx: any) => Promise<unknown>) =>
+              fn({ usuario: { update: actualizar }, log_auditoria: { create: async () => ({}) }, $executeRaw: async () => 1 }),
+            ),
           },
         },
       ],

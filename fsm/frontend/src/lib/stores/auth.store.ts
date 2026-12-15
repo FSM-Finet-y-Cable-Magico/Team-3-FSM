@@ -66,6 +66,15 @@ function createAuthStore() {
     return '/admin/dashboard';
   }
 
+  /**
+   * SC-168: guarda el token nuevo que entrega el cambio de clave. El anterior
+   * quedo invalido en el backend.
+   */
+  function reemplazarToken(token: string) {
+    sessionStorage.setItem('fsm_token', token);
+    set({ token, usuario: decodeJwt(token), isAuthenticated: true });
+  }
+
   function logout() {
     sessionStorage.removeItem('fsm_token');
     // CU-33: la empresa elegida es de esta sesion, no de la siguiente.
@@ -107,6 +116,7 @@ function createAuthStore() {
   return {
     subscribe,
     login,
+    reemplazarToken,
     logout,
     checkAuth,
   };

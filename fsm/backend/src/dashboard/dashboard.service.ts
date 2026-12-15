@@ -7,7 +7,7 @@ import {
   UMBRAL_REPARACIONES_RECURRENTES,
 } from '../ordenes/reparaciones-recurrentes.service.js';
 import { SinReagendarService } from '../ordenes/sin-reagendar.service.js';
-import { nombresEnBase, ROL } from '../auth/roles.constants.js';
+import { tecnicoAsignable } from '../auth/acceso-terreno.js';
 
 @Injectable()
 export class DashboardService {
@@ -57,14 +57,8 @@ export class DashboardService {
       }),
 
       this.prisma.usuario.findMany({
-        where: {
-          id_empresa,
-          activo: true,
-          fecha_eliminacion: null,
-          // Acepta 'TECNICO' y 'Terreno': la base compartida nombra los roles
-          // distinto. Ver src/auth/roles.constants.ts
-          roles: { some: { rol: { nombre_rol: { in: nombresEnBase(ROL.TECNICO) } } } },
-        },
+        // SC-168: gestionadas por su concesion, heredadas por su rol global.
+        where: tecnicoAsignable(id_empresa),
         select: { id_usuario: true, nombre_completo: true },
       }),
 

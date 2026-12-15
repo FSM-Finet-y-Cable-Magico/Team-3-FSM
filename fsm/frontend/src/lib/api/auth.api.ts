@@ -34,19 +34,21 @@ export async function login(nombre_usuario: string, password: string): Promise<L
   return res.json();
 }
 
+/**
+ * SC-168: cambiar la clave invalida todas las sesiones de la cuenta, tambien
+ * la actual, y el backend responde con un token nuevo. Hay que guardarlo
+ * (`authStore.reemplazarToken`): con el anterior, la peticion siguiente es 401.
+ */
 export async function cambiarPassword(
   token: string,
   nueva_password: string,
   confirmar_password: string
-): Promise<void> {
-  // `pedirCrudo` y no `pedirJson`: este endpoint responde sin cuerpo, y
-  // parsearlo como JSON fallaria en el caso exitoso.
-  await pedirCrudo(
+): Promise<LoginResponse> {
+  return pedirJson<LoginResponse>(
     token,
     `${API_URL}/api/auth/cambiar-password`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ nueva_password, confirmar_password }),
     },
     'Error al cambiar contraseña',

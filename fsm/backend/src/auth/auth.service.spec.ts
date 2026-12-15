@@ -4,7 +4,11 @@ import { Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+/** Acceso que entrega la regla de SC-168; aca no es lo que se prueba. */
+const ACCESO_TECNICO = { permitido: true, perfil: 'TECNICO', id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' } as const;
 
 /**
  * El login de una cuenta con nombre de usuario largo devolvia 500 en vez de 401.
@@ -41,6 +45,7 @@ describe('intentos fallidos de login', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         { provide: JwtService, useValue: { sign: () => 'token-de-prueba' } },
         {
           provide: PrismaService,
@@ -51,6 +56,7 @@ describe('intentos fallidos de login', () => {
               create: crearIntento,
             },
             usuario_rol: { findFirst: jest.fn(async () => ({ rol: { nombre_rol: 'TECNICO' } })) },
+            $queryRaw: jest.fn(async () => [{ bloqueado_hasta: null }]),
           },
         },
       ],
