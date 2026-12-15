@@ -164,6 +164,14 @@ export class AuthService {
     }
   }
 
+  /**
+   * Cambio de clave propio (CU-39; SC-168). En una sola transaccion: la clave,
+   * las dos marcas de clave temporal, el enlace de invitacion o recuperacion
+   * del CRM (queda anulado) y `version_sesion` + 1, que invalida todas las
+   * sesiones abiertas de la cuenta en todas las aplicaciones. Despues del
+   * commit se entrega un token nuevo con la version vigente, para que quien
+   * cambio la clave siga adentro.
+   */
   async cambiarPassword(userId: number, dto: CambiarPasswordDto) {
     if (dto.nueva_password !== dto.confirmar_password) {
       throw new BadRequestException('Las contraseñas no coinciden');
@@ -171,24 +179,40 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.nueva_password, 12);
 
-    await this.prisma.usuario.update({
-      where: { id_usuario: userId },
-      data: {
-        password_hash: passwordHash,
-        es_password_temporal: false,
-        debe_cambiar_password: false,
-      },
+    const usuario = await this.prisma.$transaction(async (tx) => {
+      const actualizado = await tx.usuario.update({
+        where: { id_usuario: userId },
+        data: {
+          password_hash: passwordHash,
+          es_password_temporal: false,
+          debe_cambiar_password: false,
+          enlace_acceso_hash: null,
+          enlace_acceso_vence: null,
+        },
+        select: { id_usuario: true, nombre_usuario: true },
+      });
+
+      // SQL y no `increment`: en la base global la columna admite nulos, y
+      // NULL + 1 es NULL. La version quedaria igual y los tokens viejos
+      // seguirian sirviendo.
+      await tx.$executeRaw`
+        UPDATE "usuario" SET "version_sesion" = COALESCE("version_sesion", 0) + 1
+        WHERE "id_usuario" = ${userId}::int`;
+
+      await tx.log_auditoria.create({
+        data: {
+          id_usuario: userId,
+          accion: 'CAMBIO_PASSWORD',
+          entidad_afectada: 'usuario',
+          id_entidad_afectada: userId,
+          fecha_hora: new Date(),
+        },
+      });
+
+      return actualizado;
     });
 
-    await this.prisma.log_auditoria.create({
-      data: {
-        id_usuario: userId,
-        accion: 'CAMBIO_PASSWORD',
-        entidad_afectada: 'usuario',
-        id_entidad_afectada: userId,
-        fecha_hora: new Date(),
-      },
-    });
+    return { ...(await this.emitirToken(userId, usuario.nombre_usuario)), cambiar_password: false };
   }
 
   async crearUsuario(dto: CrearUsuarioDto, creadorId: number) {

@@ -162,6 +162,10 @@ describe('cuentas de la base global al entrar', () => {
             usuario_rol: { findFirst: jest.fn(async () => ({ rol: { nombre_rol: 'Terreno' } })) },
             empresa: { findUnique: jest.fn(async () => ({ id_empresa: 1 })) },
             log_auditoria: { create: jest.fn(async () => ({})) },
+            // SC-168: el cambio de clave va en una transaccion.
+            $transaction: jest.fn(async (fn: (tx: any) => Promise<unknown>) =>
+              fn({ usuario: { update: actualizar }, log_auditoria: { create: async () => ({}) }, $executeRaw: async () => 1 }),
+            ),
           },
         },
       ],
