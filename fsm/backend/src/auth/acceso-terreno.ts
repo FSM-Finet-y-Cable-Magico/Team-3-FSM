@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { codigoDeRol, ROL } from './roles.constants.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { codigoDeRol, nombresEnBase, ROL } from './roles.constants.js';
 
 /**
  * SC-168, contrato de cuentas con el CRM: quien entra a Terreno y con que
@@ -95,6 +96,40 @@ export function evaluarAcceso(cuenta: CuentaParaAcceso | null): ResultadoAcceso 
   if (perfiles.length > 1) return denegar('PERFILES_AMBIGUOS', perfiles.sort().join(', '));
   if (cuenta.id_empresa === null) return denegar('SIN_EMPRESA');
   return { permitido: true, perfil: perfiles[0], id_empresa: cuenta.id_empresa, version_sesion, origen: 'HEREDADA' };
+}
+
+/**
+ * Cuentas a las que se les puede asignar una OT: activas, vigentes, ya
+ * activadas, de la empresa y con perfil TECNICO en Terreno. Es la misma regla
+ * de `evaluarAcceso`, escrita como consulta para los selectores:
+ *  - gestionada: por su concesion TERRENO/TECNICO en esa empresa, sin
+ *    exigirle una fila global 'Terreno';
+ *  - heredada: por su rol global, y sin otro perfil de Terreno (con dos no
+ *    puede entrar, asi que tampoco recibe OT).
+ */
+export function tecnicoAsignable(id_empresa: number): Prisma.usuarioWhereInput {
+  return {
+    id_empresa,
+    activo: true,
+    fecha_eliminacion: null,
+    acceso_pendiente: false,
+    OR: [
+      {
+        gestion_accesos: {
+          is: { accesos: { some: { modulo: MODULO_TERRENO, perfil: ROL.TECNICO, id_empresa } } },
+        },
+      },
+      {
+        gestion_accesos: { is: null },
+        roles: { some: { rol: { nombre_rol: { in: nombresEnBase(ROL.TECNICO) } } } },
+        NOT: {
+          roles: {
+            some: { rol: { nombre_rol: { in: [...nombresEnBase(ROL.ADMIN), ...nombresEnBase(ROL.JEFE_TECNICO)] } } },
+          },
+        },
+      },
+    ],
+  };
 }
 
 @Injectable()

@@ -59,7 +59,7 @@ import {
 import { CloudinaryService } from '../cloudinary/cloudinary.service.js';
 import type { UsuarioAutenticado } from '../common/types/usuario-autenticado.js';
 import { DashboardGateway } from '../dashboard/dashboard.gateway.js';
-import { nombresEnBase, ROL } from '../auth/roles.constants.js';
+import { tecnicoAsignable } from '../auth/acceso-terreno.js';
 import { conDireccionResuelta } from './direccion-ot.js';
 
 /**
@@ -191,7 +191,7 @@ export class OrdenesService {
     let estado = 'PENDIENTE';
     if (dto.id_tecnico) {
       const tecnico = await this.prisma.usuario.findFirst({
-        where: { id_usuario: dto.id_tecnico, id_empresa, activo: true, fecha_eliminacion: null },
+        where: { id_usuario: dto.id_tecnico, ...tecnicoAsignable(id_empresa) },
       });
       if (!tecnico) throw new NotFoundException('Técnico no encontrado');
       estado = 'ASIGNADA';
@@ -454,7 +454,7 @@ export class OrdenesService {
     }
 
     const tecnico = await this.prisma.usuario.findFirst({
-      where: { id_usuario: dto.id_tecnico, id_empresa, activo: true, fecha_eliminacion: null },
+      where: { id_usuario: dto.id_tecnico, ...tecnicoAsignable(id_empresa) },
     });
     if (!tecnico) throw new NotFoundException('Técnico no encontrado');
 
@@ -613,14 +613,8 @@ export class OrdenesService {
 
   async listarTecnicos(id_empresa: number) {
     const tecnicos = await this.prisma.usuario.findMany({
-      where: {
-        id_empresa,
-        activo: true,
-        fecha_eliminacion: null,
-        // Acepta 'TECNICO' y 'Terreno': la base compartida nombra los roles
-        // distinto. Ver src/auth/roles.constants.ts
-        roles: { some: { rol: { nombre_rol: { in: nombresEnBase(ROL.TECNICO) } } } },
-      },
+      // SC-168: gestionadas por su concesion, heredadas por su rol global.
+      where: tecnicoAsignable(id_empresa),
       select: { id_usuario: true, nombre_completo: true, nombre_usuario: true },
     });
 
@@ -658,7 +652,7 @@ export class OrdenesService {
     }
 
     const tecnico = await this.prisma.usuario.findFirst({
-      where: { id_usuario: dto.id_tecnico, id_empresa, activo: true, fecha_eliminacion: null },
+      where: { id_usuario: dto.id_tecnico, ...tecnicoAsignable(id_empresa) },
     });
     if (!tecnico) throw new NotFoundException('Técnico no encontrado');
 
