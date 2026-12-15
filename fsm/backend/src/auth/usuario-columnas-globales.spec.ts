@@ -7,9 +7,13 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+/** Acceso que entrega la regla de SC-168; aca no es lo que se prueba. */
+const ACCESO_TECNICO = { permitido: true, perfil: 'TECNICO', id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' } as const;
 
 /**
  * La tabla `usuario` de la base global tiene columnas que el FSM no conocia
@@ -51,6 +55,7 @@ describe('crear usuario con las columnas de la base global', () => {
     const mod = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         { provide: JwtService, useValue: {} },
         {
           provide: PrismaService,
@@ -143,6 +148,7 @@ describe('cuentas de la base global al entrar', () => {
     const mod = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         JwtStrategy,
         { provide: JwtService, useValue: { sign: () => 'token' } },
         { provide: ConfigService, useValue: { get: () => 'secreto-de-prueba', getOrThrow: () => 'secreto-de-prueba' } },

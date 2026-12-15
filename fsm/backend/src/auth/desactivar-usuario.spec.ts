@@ -4,9 +4,13 @@ import { BadRequestException, NotFoundException, UnauthorizedException } from '@
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { AuthController } from './auth.controller.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+/** Acceso que entrega la regla de SC-168; aca no es lo que se prueba. */
+const ACCESO_TECNICO = { permitido: true, perfil: 'TECNICO', id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' } as const;
 
 /**
  * CU-43, desactivar una cuenta de usuario. `usuario.activo` ya existia y el
@@ -28,6 +32,7 @@ describe('CU-43: desactivar y reactivar una cuenta', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         { provide: JwtService, useValue: {} },
         {
           provide: PrismaService,

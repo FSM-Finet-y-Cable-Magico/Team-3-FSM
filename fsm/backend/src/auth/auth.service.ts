@@ -6,6 +6,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -15,7 +16,15 @@ import { CambiarPasswordDto } from './dto/cambiar-password.dto.js';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto.js';
 import type { UsuarioAutenticado } from '../common/types/usuario-autenticado.js';
 import { codigoDeRol, nombresEnBase, type CodigoRol } from './roles.constants.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { limpiarRut, validarRut, variantesRut } from '../common/utils/rut.util.js';
+
+/**
+ * SC-168, bloqueo del login acordado con el CRM e Inventario: 5 fallos
+ * seguidos bloquean la cuenta 15 minutos, en todas las aplicaciones.
+ */
+export const MAX_INTENTOS_FALLIDOS = 5;
+export const MINUTOS_BLOQUEO = 15;
 
 @Injectable()
 export class AuthService {
@@ -24,6 +33,7 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
+    private acceso: AccesoTerrenoService,
   ) {}
 
   async login(dto: LoginDto, ip: string) {
@@ -40,57 +50,118 @@ export class AuthService {
       throw new UnauthorizedException('Usuario o contraseña incorrectos');
     }
 
+    // SC-168: la invitada del CRM tambien esta inactiva; el motivo util es que
+    // aun no acepta la invitacion.
+    if (usuario.acceso_pendiente) {
+      throw new ForbiddenException(
+        'Su cuenta aún no está activada. Use el enlace de la invitación que recibió por correo',
+      );
+    }
+
     if (!usuario.activo) {
       throw new ForbiddenException('Tu cuenta está inactiva. Contacta al administrador');
     }
 
-    const intentoBloqueo = await this.prisma.intento_fallido.findFirst({
-      where: {
-        rut_intentado: dto.nombre_usuario,
-        bloqueado_hasta: { gt: new Date() },
-      },
-      orderBy: { bloqueado_hasta: 'desc' },
-    });
-
-    if (intentoBloqueo) {
-      throw new ForbiddenException(
-        'Tu cuenta está bloqueada hasta ' + intentoBloqueo.bloqueado_hasta!.toLocaleString('es-CL'),
-      );
+    // SC-168: el bloqueo es el de la cuenta, compartido con las otras
+    // aplicaciones. Antes se leia `intento_fallido.bloqueado_hasta`, que nadie
+    // escribia: el bloqueo nunca funciono.
+    if (usuario.bloqueado_hasta && usuario.bloqueado_hasta > new Date()) {
+      throw new ForbiddenException(this.mensajeBloqueo(usuario.bloqueado_hasta));
     }
 
     const passwordValido = await bcrypt.compare(dto.password, usuario.password_hash);
     if (!passwordValido) {
+      const bloqueadoHasta = await this.sumarIntentoFallido(usuario.id_usuario);
       await this.registrarIntentoFallido(usuario.id_empresa, ip, dto.nombre_usuario);
+      if (bloqueadoHasta && bloqueadoHasta > new Date()) {
+        throw new ForbiddenException(this.mensajeBloqueo(bloqueadoHasta));
+      }
       throw new UnauthorizedException('Usuario o contraseña incorrectos');
     }
 
-    const usuarioRol = await this.prisma.usuario_rol.findFirst({
-      where: { id_usuario: usuario.id_usuario },
-      include: { rol: true },
-    });
-
-    // Se traduce aca, una sola vez: el codigo va al token y de ahi lo leen
-    // los 109 decoradores `@Roles`, que no se enteran de como lo nombra la
-    // base. Contra nuestra propia base no hace nada, porque ahi `nombre_rol`
-    // ya es el codigo.
-    const nombreRol = codigoDeRol(usuarioRol?.rol?.nombre_rol);
-
-    const payload = {
-      userId: usuario.id_usuario,
-      nombre_usuario: usuario.nombre_usuario,
-      rol: nombreRol,
-      id_empresa: usuario.id_empresa,
-    };
-
-    const token = this.jwtService.sign(payload);
+    if ((usuario.intentos_fallidos ?? 0) > 0 || usuario.bloqueado_hasta) {
+      await this.prisma.usuario.update({
+        where: { id_usuario: usuario.id_usuario },
+        data: { intentos_fallidos: 0, bloqueado_hasta: null },
+      });
+    }
 
     return {
-      token,
-      rol: nombreRol,
-      id_empresa: usuario.id_empresa,
+      ...(await this.emitirToken(usuario.id_usuario, usuario.nombre_usuario)),
       // Cualquiera de las dos marcas: la nuestra o la de los otros grupos.
       cambiar_password: usuario.es_password_temporal || usuario.debe_cambiar_password === true,
     };
+  }
+
+  /**
+   * Firma el token con el perfil, la empresa y la version de sesion VIGENTES
+   * (SC-168). El perfil ya no sale de la primera fila de `usuario_rol`: la
+   * regla esta en acceso-terreno.ts, y es la misma que se aplica en cada
+   * peticion. El codigo del perfil es el que leen los decoradores `@Roles`.
+   */
+  private async emitirToken(id_usuario: number, nombre_usuario: string | null) {
+    const acceso = await this.acceso.resolver(id_usuario);
+    if (!acceso.permitido) {
+      if (acceso.motivo === 'ERROR_LECTURA') {
+        throw new ServiceUnavailableException('No se pudo verificar su acceso. Intente nuevamente en unos minutos');
+      }
+      if (acceso.motivo === 'PERFILES_AMBIGUOS') {
+        throw new ForbiddenException(
+          'Su cuenta tiene más de un perfil de Terreno. Contacte al administrador para dejar uno solo',
+        );
+      }
+      throw new ForbiddenException('Su cuenta no tiene acceso a Terreno. Contacte al administrador');
+    }
+
+    const payload = {
+      userId: id_usuario,
+      nombre_usuario,
+      rol: acceso.perfil,
+      id_empresa: acceso.id_empresa,
+      version_sesion: acceso.version_sesion,
+    };
+
+    return { token: this.jwtService.sign(payload), rol: acceso.perfil, id_empresa: acceso.id_empresa };
+  }
+
+  private mensajeBloqueo(hasta: Date) {
+    const hora = hasta.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Santiago' });
+    return `Demasiados intentos fallidos. Su cuenta está bloqueada hasta las ${hora}`;
+  }
+
+  /**
+   * SC-168: suma el fallo en la cuenta y, al completar MAX_INTENTOS_FALLIDOS
+   * seguidos, la bloquea MINUTOS_BLOQUEO y deja el contador en cero. Una sola
+   * sentencia, para que dos intentos simultaneos no lean el mismo contador:
+   * en un UPDATE, el lado derecho del SET ve los valores anteriores a la fila.
+   * COALESCE porque en la base global la columna admite nulos.
+   *
+   * Devuelve el `bloqueado_hasta` que quedo. Como `registrarIntentoFallido`,
+   * no propaga el error: si falla, el login responde igual y queda en el log.
+   */
+  private async sumarIntentoFallido(id_usuario: number): Promise<Date | null> {
+    try {
+      const filas = await this.prisma.$queryRaw<{ bloqueado_hasta: Date | null }[]>`
+        UPDATE "usuario" SET
+          "intentos_fallidos" = CASE
+            WHEN COALESCE("intentos_fallidos", 0) + 1 >= ${MAX_INTENTOS_FALLIDOS}::int THEN 0
+            ELSE COALESCE("intentos_fallidos", 0) + 1
+          END,
+          "bloqueado_hasta" = CASE
+            WHEN COALESCE("intentos_fallidos", 0) + 1 >= ${MAX_INTENTOS_FALLIDOS}::int
+              THEN now() + ${MINUTOS_BLOQUEO}::int * interval '1 minute'
+            ELSE "bloqueado_hasta"
+          END
+        WHERE "id_usuario" = ${id_usuario}::int
+        RETURNING "bloqueado_hasta"`;
+      return filas[0]?.bloqueado_hasta ?? null;
+    } catch (error) {
+      this.logger.error(
+        `No se pudo sumar el intento fallido de la cuenta ${id_usuario}: el bloqueo no se esta aplicando`,
+        error instanceof Error ? error.stack : String(error),
+      );
+      return null;
+    }
   }
 
   async cambiarPassword(userId: number, dto: CambiarPasswordDto) {
@@ -266,7 +337,8 @@ export class AuthService {
   }
 
   /**
-   * Anota el intento fallido para el bloqueo de C6 (#19).
+   * Anota el intento fallido en el historial (C6, #19). Desde SC-168 el
+   * bloqueo no sale de aca sino de la cuenta (`sumarIntentoFallido`).
    *
    * No propaga el error a proposito. Esta escritura es contabilidad: ocurre
    * ANTES de lanzar el 401, asi que si falla se lleva puesta la respuesta y el
@@ -276,8 +348,8 @@ export class AuthService {
    * caracteres --casi todos los tecnicos-- salia como 500, y encima parecia
    * una caida del servidor en vez de una clave mala.
    *
-   * Pero callarse tampoco sirve: si esto falla, el bloqueo por intentos
-   * fallidos deja de protegerte y nadie se entera. Por eso se registra como
+   * Pero callarse tampoco sirve: si esto falla, se pierde el rastro de los
+   * intentos y nadie se entera. Por eso se registra como
    * error en el log, con el nombre de usuario, para que quede a la vista.
    */
   private async registrarIntentoFallido(id_empresa: number | null, ip: string, rut_intentado: string) {
