@@ -118,6 +118,25 @@ describe('autenticacion de los gateways', () => {
     expect(c.join).toHaveBeenCalledTimes(1);
   });
 
+  it('un join que llega mientras se autentica espera a que termine', async () => {
+    // El navegador emite `join_empresa` apenas conecta, y la autenticacion lee
+    // la cuenta de la base: el mensaje llega antes de que termine. Sin esperar,
+    // se rechazaba "sin sesion" y el dashboard quedaba sin tiempo real. Paso
+    // de verdad, probado contra el backend levantado.
+    let liberar!: () => void;
+    resolver.mockImplementationOnce(() => new Promise((ok) => (liberar = () => ok(acceso))));
+    g = construir();
+    const c = socket();
+
+    const conectando = g.handleConnection(c);
+    const uniendo = g.unir(c);
+    liberar();
+    await Promise.all([conectando, uniendo]);
+
+    expect(c.disconnect).not.toHaveBeenCalled();
+    expect(c.join).toHaveBeenCalledWith('empresa_7');
+  });
+
   it('no une a nadie que no haya pasado por la autenticacion', async () => {
     g = construir();
     const c = socket();

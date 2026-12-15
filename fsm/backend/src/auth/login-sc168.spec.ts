@@ -18,12 +18,19 @@ import { PrismaService } from '../prisma/prisma.service.js';
  */
 const HASH = bcrypt.hashSync('LaBuena.2026', 4);
 const EN_UN_RATO = () => new Date(Date.now() + 10 * 60_000);
+const HACE_UN_RATO = () => new Date(Date.now() - 10 * 60_000);
 
 describe('login (SC-168)', () => {
   let fila: any;
   let acceso: ResultadoAcceso;
   let firmado: any;
-  const sumarFallo = jest.fn(async (..._a: any[]): Promise<any> => [{ bloqueado_hasta: null }]);
+  // `$queryRaw` se usa para dos cosas: sumar el fallo (UPDATE) y preguntarle
+  // a Postgres si el bloqueo sigue vigente (SELECT ... > now()).
+  const sumarFallo = jest.fn(async (..._a: any[]): Promise<any> => [{ bloqueado: false, hasta_ms: null }]);
+  const bloqueoVigente = jest.fn(async (..._a: any[]): Promise<any> => []);
+  const queryRaw = jest.fn(async (sql: TemplateStringsArray, ...v: unknown[]) =>
+    sql.join('?').includes('UPDATE') ? sumarFallo(sql, ...v) : bloqueoVigente(sql, ...v),
+  );
   const actualizar = jest.fn(async (_a: any) => ({}));
   const historial = jest.fn(async (_a: any) => ({}));
   const resolver = jest.fn(async (_id: number) => acceso);
@@ -59,7 +66,7 @@ describe('login (SC-168)', () => {
           useValue: {
             usuario: { findUnique: jest.fn(async () => fila), update: actualizar },
             intento_fallido: { create: historial },
-            $queryRaw: sumarFallo,
+            $queryRaw: queryRaw,
           },
         },
       ],
@@ -72,13 +79,33 @@ describe('login (SC-168)', () => {
   describe('bloqueo compartido', () => {
     it('una cuenta bloqueada no entra, ni con la clave correcta', async () => {
       fila.bloqueado_hasta = EN_UN_RATO();
+      bloqueoVigente.mockResolvedValueOnce([{ hasta_ms: EN_UN_RATO().getTime() }]);
       await expect(entrar()).rejects.toBeInstanceOf(ForbiddenException);
       expect(resolver).not.toHaveBeenCalled();
     });
 
     it('un bloqueo vencido ya no la detiene', async () => {
-      fila.bloqueado_hasta = new Date(Date.now() - 60_000);
+      fila.bloqueado_hasta = HACE_UN_RATO();
       await expect(entrar()).resolves.toMatchObject({ token: 'token' });
+    });
+
+    it('si el bloqueo sigue vigente lo decide Postgres, no la hora leida por Prisma', async () => {
+      // El adaptador de Prisma lee un timestamptz sin su desfase: con la base
+      // en hora de Chile, un bloqueo hasta las 17:57-03 llega como 17:57Z y
+      // parece vencido hace tres horas. Paso de verdad, probado contra
+      // Postgres: la cuenta bloqueada entraba con la clave correcta.
+      fila.bloqueado_hasta = HACE_UN_RATO();
+      bloqueoVigente.mockResolvedValueOnce([{ hasta_ms: EN_UN_RATO().getTime() }]);
+
+      await expect(entrar()).rejects.toBeInstanceOf(ForbiddenException);
+      const [sql, ...valores] = bloqueoVigente.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+      expect(sql.join('?')).toMatch(/"bloqueado_hasta" > now\(\)/);
+      expect(valores).toContain(7);
+    });
+
+    it('sin bloqueo anotado no consulta nada mas', async () => {
+      await entrar();
+      expect(bloqueoVigente).not.toHaveBeenCalled();
     });
 
     it('cada fallo suma en la cuenta, en una sola escritura atomica con 5 fallos y 15 minutos', async () => {
@@ -87,12 +114,13 @@ describe('login (SC-168)', () => {
       expect(sumarFallo).toHaveBeenCalledTimes(1);
       const [sql, ...valores] = sumarFallo.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
       expect(sql.join('?')).toMatch(/UPDATE "usuario"/);
-      expect(sql.join('?')).toMatch(/RETURNING "bloqueado_hasta"/);
+      expect(sql.join('?')).toMatch(/RETURNING/);
+      expect(sql.join('?')).toMatch(/"bloqueado_hasta" > now\(\)/);
       expect(valores).toEqual(expect.arrayContaining([5, 15, 7]));
     });
 
     it('el fallo que completa el limite avisa que la cuenta quedo bloqueada', async () => {
-      sumarFallo.mockResolvedValueOnce([{ bloqueado_hasta: EN_UN_RATO() }]);
+      sumarFallo.mockResolvedValueOnce([{ bloqueado: true, hasta_ms: EN_UN_RATO().getTime() }]);
       await expect(entrar('la-que-no-es')).rejects.toBeInstanceOf(ForbiddenException);
     });
 

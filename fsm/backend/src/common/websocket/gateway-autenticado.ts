@@ -47,7 +47,7 @@ interface ServidorSockets {
 /** Lo minimo de un socket que se usa: sirve para `Socket` y `RemoteSocket`. */
 interface SocketConectado {
   id: string;
-  data: { user?: SesionSocket };
+  data: { user?: SesionSocket; autenticando?: Promise<void> };
   emit(evento: string, ...datos: unknown[]): unknown;
   disconnect(cerrar?: boolean): unknown;
 }
@@ -97,7 +97,19 @@ export abstract class GatewayAutenticado implements OnGatewayConnection, OnGatew
     protected readonly acceso: AccesoTerrenoService,
   ) {}
 
-  async handleConnection(client: Socket) {
+  /**
+   * La autenticacion lee la cuenta de la base, asi que termina despues de que
+   * el cliente ya puede mandar mensajes; el navegador emite `join_empresa`
+   * apenas conecta. Se deja la promesa en el socket para que `unirAEmpresa`
+   * la espere: sin esto el join llegaba "sin sesion" y se cortaba.
+   */
+  handleConnection(client: Socket): Promise<void> {
+    const autenticando = this.autenticar(client);
+    client.data.autenticando = autenticando;
+    return autenticando;
+  }
+
+  private async autenticar(client: Socket): Promise<void> {
     const token = this.extraerToken(client);
     if (!token) return this.rechazar(client, 'sin token');
 
@@ -130,6 +142,7 @@ export abstract class GatewayAutenticado implements OnGatewayConnection, OnGatew
 
   /** Une al cliente a la sala de SU empresa. Lo llama el `@SubscribeMessage`. */
   protected async unirAEmpresa(client: Socket) {
+    await client.data.autenticando;
     if (!(await this.revalidar(client))) return;
 
     const room = this.sala(client.data.user.id_empresa);

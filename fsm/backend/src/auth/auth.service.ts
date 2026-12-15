@@ -64,18 +64,17 @@ export class AuthService {
 
     // SC-168: el bloqueo es el de la cuenta, compartido con las otras
     // aplicaciones. Antes se leia `intento_fallido.bloqueado_hasta`, que nadie
-    // escribia: el bloqueo nunca funciono.
-    if (usuario.bloqueado_hasta && usuario.bloqueado_hasta > new Date()) {
-      throw new ForbiddenException(this.mensajeBloqueo(usuario.bloqueado_hasta));
+    // escribia: el bloqueo nunca funciono. Solo se consulta si hay uno anotado.
+    if (usuario.bloqueado_hasta) {
+      const hasta = await this.bloqueoVigente(usuario.id_usuario);
+      if (hasta) throw new ForbiddenException(this.mensajeBloqueo(hasta));
     }
 
     const passwordValido = await bcrypt.compare(dto.password, usuario.password_hash);
     if (!passwordValido) {
       const bloqueadoHasta = await this.sumarIntentoFallido(usuario.id_usuario);
       await this.registrarIntentoFallido(usuario.id_empresa, ip, dto.nombre_usuario);
-      if (bloqueadoHasta && bloqueadoHasta > new Date()) {
-        throw new ForbiddenException(this.mensajeBloqueo(bloqueadoHasta));
-      }
+      if (bloqueadoHasta) throw new ForbiddenException(this.mensajeBloqueo(bloqueadoHasta));
       throw new UnauthorizedException('Usuario o contraseña incorrectos');
     }
 
@@ -130,18 +129,36 @@ export class AuthService {
   }
 
   /**
+   * Hasta cuando esta bloqueada la cuenta, o null si ya no lo esta.
+   *
+   * Lo decide Postgres con `now()`, y la hora sale como milisegundos: el
+   * adaptador de Prisma lee un timestamptz sin su desfase, asi que con la base
+   * en hora de Chile un bloqueo hasta las 17:57-03 llega como 17:57Z y parece
+   * vencido hace tres horas. Paso: la cuenta bloqueada entraba igual.
+   */
+  private async bloqueoVigente(id_usuario: number): Promise<Date | null> {
+    const filas = await this.prisma.$queryRaw<{ hasta_ms: number }[]>`
+      SELECT (EXTRACT(EPOCH FROM "bloqueado_hasta") * 1000)::float8 AS hasta_ms
+      FROM "usuario"
+      WHERE "id_usuario" = ${id_usuario}::int AND "bloqueado_hasta" > now()`;
+    return filas[0] ? new Date(filas[0].hasta_ms) : null;
+  }
+
+  /**
    * SC-168: suma el fallo en la cuenta y, al completar MAX_INTENTOS_FALLIDOS
    * seguidos, la bloquea MINUTOS_BLOQUEO y deja el contador en cero. Una sola
    * sentencia, para que dos intentos simultaneos no lean el mismo contador:
    * en un UPDATE, el lado derecho del SET ve los valores anteriores a la fila.
    * COALESCE porque en la base global la columna admite nulos.
    *
-   * Devuelve el `bloqueado_hasta` que quedo. Como `registrarIntentoFallido`,
-   * no propaga el error: si falla, el login responde igual y queda en el log.
+   * Devuelve hasta cuando quedo bloqueada, o null si no lo esta; como en
+   * `bloqueoVigente`, la vigencia la decide Postgres. Como
+   * `registrarIntentoFallido`, no propaga el error: si falla, el login
+   * responde igual y queda en el log.
    */
   private async sumarIntentoFallido(id_usuario: number): Promise<Date | null> {
     try {
-      const filas = await this.prisma.$queryRaw<{ bloqueado_hasta: Date | null }[]>`
+      const filas = await this.prisma.$queryRaw<{ bloqueado: boolean | null; hasta_ms: number | null }[]>`
         UPDATE "usuario" SET
           "intentos_fallidos" = CASE
             WHEN COALESCE("intentos_fallidos", 0) + 1 >= ${MAX_INTENTOS_FALLIDOS}::int THEN 0
@@ -153,8 +170,10 @@ export class AuthService {
             ELSE "bloqueado_hasta"
           END
         WHERE "id_usuario" = ${id_usuario}::int
-        RETURNING "bloqueado_hasta"`;
-      return filas[0]?.bloqueado_hasta ?? null;
+        RETURNING ("bloqueado_hasta" > now()) AS bloqueado,
+                  (EXTRACT(EPOCH FROM "bloqueado_hasta") * 1000)::float8 AS hasta_ms`;
+      const fila = filas[0];
+      return fila?.bloqueado && fila.hasta_ms !== null ? new Date(fila.hasta_ms) : null;
     } catch (error) {
       this.logger.error(
         `No se pudo sumar el intento fallido de la cuenta ${id_usuario}: el bloqueo no se esta aplicando`,
