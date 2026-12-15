@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { GatewayAutenticado } from '../common/websocket/gateway-autenticado.js';
+import { AccesoTerrenoService } from '../auth/acceso-terreno.js';
 
 /** Lo que se publica cuando entra una lectura nueva de la red. */
 export interface ActualizacionMonitoreo {
@@ -47,8 +48,8 @@ export class MonitoreoGateway extends GatewayAutenticado implements OnGatewayIni
   protected readonly logger = new Logger(MonitoreoGateway.name);
   protected readonly evento = 'monitoreo_update';
 
-  constructor(jwtService: JwtService, configService: ConfigService) {
-    super(jwtService, configService);
+  constructor(jwtService: JwtService, configService: ConfigService, acceso: AccesoTerrenoService) {
+    super(jwtService, configService, acceso);
   }
 
   afterInit() {
@@ -57,12 +58,12 @@ export class MonitoreoGateway extends GatewayAutenticado implements OnGatewayIni
 
   @SubscribeMessage('join_empresa')
   handleJoinEmpresa(client: Socket) {
-    this.unirAEmpresa(client);
+    return this.unirAEmpresa(client);
   }
 
   /** Azúcar sobre `emitirActualizacion`, para que los llamadores no armen el sobre. */
   publicar(id_empresa: number, datos: Omit<ActualizacionMonitoreo, 'medido_en'>) {
-    this.emitirActualizacion(id_empresa, {
+    void this.emitirActualizacion(id_empresa, {
       ...datos,
       medido_en: new Date().toISOString(),
     } satisfies ActualizacionMonitoreo);

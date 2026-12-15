@@ -781,7 +781,7 @@ export class OrdenesService {
     });
 
     const resultado = await this.obtenerOT(id_ot, user);
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return resultado;
   }
 
@@ -1021,7 +1021,7 @@ export class OrdenesService {
       ? await this.reparaciones.evaluar(otActualizada.id_cliente, id_empresa)
       : null;
 
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return {
       ...(otActualizada ? conDireccionResuelta(otActualizada) : otActualizada),
       advertencia_potencia,
@@ -1140,7 +1140,7 @@ export class OrdenesService {
     });
 
     void this.notificarCierre(id_ot);
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return this.obtenerDetalle(id_ot, id_empresa);
   }
 
@@ -1305,7 +1305,7 @@ export class OrdenesService {
       return nueva;
     });
 
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return { id_ot, resultado, intento, id_ot_reparacion };
   }
 
@@ -1360,7 +1360,7 @@ export class OrdenesService {
 
     if (momentoPara(ot.tipo_ot, this.momentoFanOut) === 'APROBACION') void this.notificarCierre(id_ot);
 
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return this.obtenerDetalle(id_ot, id_empresa);
   }
 
@@ -1425,7 +1425,7 @@ export class OrdenesService {
       });
     });
 
-    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    void this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
     return this.obtenerDetalle(id_ot, id_empresa);
   }
 
