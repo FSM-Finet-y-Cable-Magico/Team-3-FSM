@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtStrategy, HEADER_EMPRESA_ACTIVA } from './jwt.strategy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { AccesoTerrenoService } from './acceso-terreno.js';
 
 /**
  * CU-33, cambio de empresa activa. El ADMIN administra las dos empresas
@@ -16,14 +17,17 @@ import { PrismaService } from '../prisma/prisma.service.js';
  */
 describe('empresa activa del ADMIN (CU-33)', () => {
   const findUnique = jest.fn(async (a: any) => (a.where.id_empresa === 2 ? { id_empresa: 2 } : null));
+  // SC-168: el perfil sale de la cuenta, no del token. Aca coinciden.
+  let perfil = 'ADMIN';
+  const resolver = jest.fn(async () => ({ permitido: true, perfil, id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' }));
   const strategy = new JwtStrategy(
     { get: () => 'secreto' } as unknown as ConfigService,
     {
       empresa: { findUnique },
-      usuario: { findUnique: jest.fn(async () => ({ activo: true })) },
     } as unknown as PrismaService,
+    { resolver } as unknown as AccesoTerrenoService,
   );
-  const payload = (rol: string) => ({ userId: 1, nombre_usuario: 'x', rol, id_empresa: 1 });
+  const payload = (rol: string) => ((perfil = rol), { userId: 1, nombre_usuario: 'x', rol, id_empresa: 1 });
   const req = (valor?: string) => ({ headers: valor === undefined ? {} : { [HEADER_EMPRESA_ACTIVA]: valor } });
 
   beforeEach(() => {

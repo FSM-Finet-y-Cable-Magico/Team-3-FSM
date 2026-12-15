@@ -11,6 +11,23 @@ import { CLOUDINARY_CLIENT } from '../src/cloudinary/cloudinary.service.js';
 import { configurarCuerpo } from '../src/common/http/limites-http.js';
 
 /**
+ * SC-168: la estrategia JWT ya no cree el rol ni la empresa del token; los lee
+ * de la cuenta en cada peticion. Aca la cuenta es la del ultimo token firmado
+ * con `token(...)`: las peticiones de estas pruebas salen de a una, asi que
+ * cada una encuentra la cuenta de su token.
+ */
+let cuentaDelToken = { rol: 'TECNICO', id_empresa: 1 };
+const firmarComo = (jwt: JwtService, rol: string, id_empresa: number) => {
+  cuentaDelToken = { rol, id_empresa };
+  return jwt.sign({ userId: 7, rol, id_empresa });
+};
+const leerCuenta = async () => ({
+  id_usuario: 7, nombre_usuario: 'prueba.usuario', id_empresa: cuentaDelToken.id_empresa,
+  activo: true, fecha_eliminacion: null, acceso_pendiente: false, version_sesion: 0,
+  roles: [{ rol: { nombre_rol: cuentaDelToken.rol } }], gestion_accesos: null,
+});
+
+/**
  * Topes de tamano de lo que entra por HTTP.
  *
  * Las dos subidas (foto de evidencia y KML) usan `memoryStorage()`: el archivo
@@ -27,7 +44,7 @@ describe('limites de tamano de las peticiones', () => {
   let app: INestApplication;
   let jwt: JwtService;
   const sdk = { uploader: { upload_stream: jest.fn() } };
-  const token = (rol: string) => jwt.sign({ userId: 7, rol, id_empresa: 1 });
+  const token = (rol: string) => firmarComo(jwt, rol, 1);
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -46,7 +63,7 @@ describe('limites de tamano de las peticiones', () => {
       .useValue({
         $connect: async () => undefined,
         $disconnect: async () => undefined,
-        usuario: { findUnique: jest.fn(async () => ({ activo: true })) },
+        usuario: { findUnique: jest.fn(leerCuenta) },
       })
       .overrideProvider(CLOUDINARY_CLIENT)
       .useValue(sdk)

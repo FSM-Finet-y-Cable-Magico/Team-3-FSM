@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 
 /**
  * CU-33: empresa con la que trabaja el ADMIN. Los headers llegan en minuscula.
@@ -15,6 +16,8 @@ interface PayloadJwt {
   nombre_usuario: string;
   rol: string;
   id_empresa: number;
+  /** SC-168. Los tokens emitidos antes no la traen: cuentan como 0. */
+  version_sesion?: number;
 }
 
 @Injectable()
@@ -22,6 +25,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     private configService: ConfigService,
     private prisma: PrismaService,
+    private acceso: AccesoTerrenoService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -39,36 +43,52 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * controller lea un parametro: antes solo cuatro aceptaban `?empresa=` y el
    * resto ignoraba la eleccion en silencio.
    *
-   * Los demas roles quedan siempre en la empresa de su token, manden lo que
-   * manden. Una empresa que no existe es 400: sin esto una escritura fallaria
+   * Los demas perfiles quedan siempre en la empresa de su cuenta, manden lo
+   * que manden. Desde SC-168 el perfil es el vigente, no el del token. Una empresa que no existe es 400: sin esto una escritura fallaria
    * con 500 por la FK, o una lectura devolveria vacio sin explicar por que.
    */
   async validate(req: { headers: Record<string, string | string[] | undefined> }, payload: PayloadJwt) {
-    // CU-43: una cuenta desactivada pierde el acceso en el acto. Sin esto, el
-    // token que ya tenia seguia sirviendo hasta que venciera (8 horas). Es una
-    // lectura por clave primaria por peticion.
-    const cuenta = await this.prisma.usuario.findUnique({
-      where: { id_usuario: payload.userId },
-      select: { activo: true, fecha_eliminacion: true },
-    });
-    // Una cuenta eliminada (borrado logico de la base global) tampoco sirve.
-    if (!cuenta?.activo || cuenta.fecha_eliminacion) throw new UnauthorizedException('La cuenta está desactivada');
+    // SC-168: en cada peticion se vuelve a leer la cuenta. Una cuenta
+    // desactivada, eliminada o sin acceso a Terreno pierde la sesion en el
+    // acto (antes de CU-43 el token seguia sirviendo hasta vencer, 8 horas).
+    const acceso = await this.acceso.resolver(payload.userId);
+    if (!acceso.permitido) {
+      // Un error de lectura deniega, pero no es motivo para cerrar la sesion:
+      // la Vista cierra con 401, y con 503 el usuario puede reintentar.
+      if (acceso.motivo === 'ERROR_LECTURA') {
+        throw new ServiceUnavailableException('No se pudo verificar su acceso. Intente nuevamente en unos minutos');
+      }
+      if (acceso.motivo === 'CUENTA_INACTIVA' || acceso.motivo === 'CUENTA_ELIMINADA') {
+        throw new UnauthorizedException('La cuenta está desactivada');
+      }
+      throw new UnauthorizedException('Su cuenta ya no tiene acceso a Terreno');
+    }
 
+    // La version sube al cambiar la clave o los accesos, aqui o en el CRM. Un
+    // token sin version cuenta como 0: sirve solo mientras la cuenta siga en 0.
+    if ((payload.version_sesion ?? 0) !== acceso.version_sesion) {
+      throw new UnauthorizedException('Su sesión ya no es válida. Inicie sesión nuevamente');
+    }
+
+    // Perfil y empresa de AHORA, no los que quedaron en el token: un cambio de
+    // perfil o de empresa rige desde la peticion siguiente, no desde el
+    // proximo login.
     const usuario = {
       userId: payload.userId,
       nombre_usuario: payload.nombre_usuario,
-      rol: payload.rol,
-      id_empresa: payload.id_empresa,
+      rol: acceso.perfil as string,
+      id_empresa: acceso.id_empresa,
     };
 
     const pedida = req.headers?.[HEADER_EMPRESA_ACTIVA];
-    if (payload.rol !== 'ADMIN' || pedida === undefined || pedida === '') return usuario;
+    // Solo el ADMIN vigente elige empresa; un token que dice ADMIN no basta.
+    if (acceso.perfil !== 'ADMIN' || pedida === undefined || pedida === '') return usuario;
 
     const id = Number(pedida);
     if (!Number.isInteger(id) || id <= 0) {
       throw new BadRequestException('Empresa activa inválida');
     }
-    if (id === payload.id_empresa) return usuario;
+    if (id === acceso.id_empresa) return usuario;
 
     const empresa = await this.prisma.empresa.findUnique({ where: { id_empresa: id }, select: { id_empresa: true } });
     if (!empresa) throw new BadRequestException(`La empresa ${id} no existe`);

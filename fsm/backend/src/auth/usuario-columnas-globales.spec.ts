@@ -144,11 +144,13 @@ describe('cuentas de la base global al entrar', () => {
     fila = {
       id_usuario: 7, id_empresa: 1, nombre_usuario: 'tecnico.prueba1', password_hash: HASH,
       activo: true, es_password_temporal: false, debe_cambiar_password: false, fecha_eliminacion: null,
+      acceso_pendiente: false, version_sesion: 0, roles: [{ rol: { nombre_rol: 'Terreno' } }], gestion_accesos: null,
     };
     const mod = await Test.createTestingModule({
       providers: [
         AuthService,
-        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
+        // La regla real de SC-168: lo que se prueba es como lee la fila.
+        AccesoTerrenoService,
         JwtStrategy,
         { provide: JwtService, useValue: { sign: () => 'token' } },
         { provide: ConfigService, useValue: { get: () => 'secreto-de-prueba', getOrThrow: () => 'secreto-de-prueba' } },
