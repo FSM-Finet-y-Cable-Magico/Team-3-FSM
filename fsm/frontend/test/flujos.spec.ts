@@ -1361,6 +1361,38 @@ test('CU-29/30: el panel lista los tickets, marca el SLA vencido y registra uno 
   expect(registro.creados).toEqual([{ rut_cliente: '12345678-5', id_categoria: 1, origen: 'TELEFONO', descripcion: 'Sin internet desde ayer' }]);
 });
 
+test('CU-29: el ticket nuevo se abre buscando al cliente por nombre', async ({ page }) => {
+  await preparar(page);
+  const registro = await prepararTickets(page);
+  const buscados: (string | null)[] = [];
+  await page.route(/\/api\/clientes\?/, route => {
+    buscados.push(new URL(route.request().url()).searchParams.get('nombre'));
+    return route.fulfill({ json: { total: 3, page: 1, limit: 10, data: [
+      { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+      { ...cliente, id_cliente: 2, rut: null, nombre_completo: 'Cliente sin documento', direccion_principal: undefined, direcciones: [] },
+      { ...cliente, id_cliente: 3, rut: '11111111-1', estado: 'SUSPENDIDO', nombre_completo: 'Cliente suspendido', direccion_principal: undefined, direcciones: [] },
+    ] } });
+  });
+  await login(page, 'admin'); await page.goto('/admin/tickets');
+
+  await page.getByRole('button', { name: 'Nuevo ticket' }).click();
+  const dialogo = page.getByRole('dialog');
+  await dialogo.getByRole('tab', { name: 'Por nombre' }).click();
+  await dialogo.getByLabel('Nombre del cliente').fill('prueba');
+  // Sin RUT o sin servicio activo no se puede abrir ticket: se listan, pero no se eligen.
+  await expect(dialogo.getByRole('button', { name: /Cliente sin documento/ })).toBeDisabled();
+  await expect(dialogo.getByRole('button', { name: /Cliente suspendido/ })).toBeDisabled();
+  expect(buscados).toEqual(['prueba']);
+  await dialogo.getByRole('button', { name: /Cliente de prueba/ }).click();
+  await expect(dialogo.getByText('El Quisco')).toBeVisible();
+
+  await dialogo.getByLabel('Problema').selectOption({ label: 'Sin internet (SLA 4 h)' });
+  await dialogo.getByRole('button', { name: 'Crear ticket' }).click();
+
+  await expect(page.getByText('Ticket TK-NUEVO23 creado')).toBeVisible();
+  expect(registro.creados).toEqual([{ rut_cliente: '12345678-5', id_categoria: 1, origen: 'TELEFONO' }]);
+});
+
 test('CU-30/32: desde el detalle se toma, se reclasifica y se resuelve un ticket', async ({ page }) => {
   await preparar(page);
   const registro = await prepararTickets(page);
