@@ -49,7 +49,8 @@ Migraciones del Incremento 3, todas aditivas: solicitud_instalacion_integracion 
 
 #### Contexto
 
-- La Vista (SvelteKit) está desplegada en Vercel, bajo `*.vercel.app`, y el Controlador (NestJS) en Railway. Son **dominios registrables distintos**.
+- La Vista (SvelteKit) estaba desplegada en Vercel, bajo `*.vercel.app`, y el Controlador (NestJS) en Railway. Son **dominios registrables distintos**.
+  - *Actualización de diciembre de 2026:* Vercel y Railway ya no se usan y los dos corren en la VPS de FiNet. La decisión se mantiene hasta que se cumpla la **Condición de revisión**.
 - El Controlador autentica con un JWT en la cabecera `Authorization: Bearer` (`JwtStrategy` con `ExtractJwt.fromAuthHeaderAsBearerToken`). La Vista guarda ese token en `sessionStorage` (`lib/stores/auth.store.ts`) y lo pasa de forma explícita a cada llamada de `lib/api`. Los sockets lo envían en el `auth` del handshake.
 - m5 de #24 advirtió que `sessionStorage` es legible por cualquier script que corra en la página: un XSS permitiría leer el token y llevárselo.
 - **RNF-10** obliga a que la plataforma funcione en Safari Mobile sobre iOS, y los técnicos entran desde el navegador del celular.
@@ -83,7 +84,7 @@ Se **mantiene el JWT en `sessionStorage`**, enviado como `Authorization: Bearer`
 - **Riesgo aceptado:** si en el futuro entra un XSS, podrá leer el token. La defensa depende de no abrir vías de inyección, así que en la Vista rigen dos reglas:
   - `{@html}` solo con constantes del código, nunca con datos.
   - Toda URL que venga de datos y termine en un `href` pasa por `urlSegura()` (`lib/utils/url.ts`).
-- **No hay Content-Security-Policy configurada:** nada en `svelte.config.js`, ni hooks, ni cabeceras de Vercel. Hoy nada contendría un script inyectado ni un enlace `javascript:`. Queda planificada para después de la entrega del 13 de septiembre, **empezando por `Content-Security-Policy-Report-Only`** durante unos días antes de aplicarla. Así se detecta sin romper lo que una política estricta afectaría: las clases de Tailwind y los estilos en línea de Svelte (`style-src`), la API y Socket.io (`connect-src`) y las imágenes de Cloudinary (`img-src`).
+- **No hay Content-Security-Policy configurada:** nada en `svelte.config.js`, ni hooks, ni cabeceras del servidor. Hoy nada contendría un script inyectado ni un enlace `javascript:`. Queda planificada para después de la entrega del 13 de septiembre, **empezando por `Content-Security-Policy-Report-Only`** durante unos días antes de aplicarla. Así se detecta sin romper lo que una política estricta afectaría: las clases de Tailwind y los estilos en línea de Svelte (`style-src`), la API y Socket.io (`connect-src`) y las imágenes de Cloudinary (`img-src`).
 - **La validación de URLs vive solo en el DTO del Controlador** (`FotoDto`, `@IsUrl` con `http` y `https`). La base es compartida con otros grupos, así que lo que se escriba sin pasar por la API no se valida. Ya hay 15 filas de `evidencia_foto` con `data:image` que ese DTO rechazaría (#53). Por eso la Vista no confía en las URLs que lee de la base.
 - **El token se lee y se pasa a mano en 266 lugares de 34 archivos.** Después del 13 de septiembre se centraliza en un único cliente de API con interceptor. Será un refactor puro (mismos endpoints, cabeceras, errores, login y redirección por rol): sin cambiar dónde se guarda el token, sin tocar los sockets ni `JwtStrategy`, respetando el cierre por inactividad de RNF-08 (30 minutos; 60 para ADMIN) y en commits separados por área. **Ese refactor deja la migración futura a cookie acotada a uno o dos archivos de la Vista** (el cliente de API y el store de sesión), en lugar de 34. Del lado del Controlador seguirán haciendo falta la emisión de la cookie, `JwtStrategy`, CORS y los sockets.
 

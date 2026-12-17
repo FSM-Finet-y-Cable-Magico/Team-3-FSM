@@ -33,7 +33,7 @@
   let unsubDashboard: (() => void) | null = null;
   // Bandera de cancelacion (#45, m1 de #24). `inicializarDashboard` tiene dos
   // llamadas a la API antes de crear el socket, y cada una arrastra su
-  // preflight de CORS: son cuatro viajes a Railway durante los cuales el
+  // preflight de CORS: son cuatro viajes al backend durante los cuales el
   // usuario puede irse del dashboard. Si eso pasa, `onDestroy` ya corrio con
   // `socket` todavia en null y su `disconnect()` no desconecta nada; sin esta
   // bandera la promesa resuelve despues y crea una conexion huerfana, que se
