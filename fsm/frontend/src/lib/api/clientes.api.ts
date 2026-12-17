@@ -76,8 +76,23 @@ export interface PlanResumen {
   contratos_activos: number;
 }
 
+/**
+ * Fila del listado (GET /api/clientes). No es la ficha: el backend devuelve la
+ * fila cruda con `direcciones` (solo la principal), no `direccion_principal`.
+ * Un cliente cargado por otro grupo puede venir sin RUT.
+ */
+export interface ClienteListado {
+  id_cliente: number;
+  rut: string | null;
+  nombre_completo: string;
+  estado: string;
+  es_conflictivo: boolean;
+  fecha_creacion: string;
+  direcciones?: { direccion_completa: string; comuna: string; ciudad?: string | null }[];
+}
+
 interface ClientesPaginados {
-  data: ClienteFicha[];
+  data: ClienteListado[];
   total: number;
 }
 

@@ -1510,6 +1510,7 @@ test('CU-35: un cliente vetado bloquea la instalacion y solo el ADMIN la anula c
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
 
   await expect(page.getByText('CLIENTE VETADO — Motivo: Deuda impaga de tres meses')).toBeVisible();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
@@ -1534,6 +1535,7 @@ test('CU-35: el jefe tecnico no puede anular el bloqueo y se le dice por que', a
   await login(page, 'jefe'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
 
   await expect(page.getByText('Solo el administrador puede anular un bloqueo por lista roja.')).toBeVisible();
@@ -1552,10 +1554,58 @@ test('CU-35: una direccion con antecedentes muestra la advertencia sin bloquear'
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
 
   await expect(page.getByText('Esta dirección tiene antecedentes de clientes vetados')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Crear OT' })).toBeEnabled();
+});
+
+test('nueva OT: se busca por nombre, se confirma el cliente y la OT sale con su RUT', async ({ page }) => {
+  await preparar(page);
+  const creadas = await prepararNuevaOt(page, { vetado: null, mensaje: null, advertencia: null });
+  const buscados: (string | null)[] = [];
+  await page.route(/\/api\/clientes\?/, route => {
+    buscados.push(new URL(route.request().url()).searchParams.get('nombre'));
+    return route.fulfill({ json: { total: 2, page: 1, limit: 10, data: [
+      { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+      { ...cliente, id_cliente: 2, rut: null, nombre_completo: 'Cliente sin documento', direccion_principal: undefined, direcciones: [] },
+    ] } });
+  });
+  await page.route(/\/api\/clientes\/rut\//, route =>
+    route.fulfill({ json: { cliente: { ...cliente, contratos_activos: [] }, historial_ot: [] } }));
+  await login(page, 'admin'); await page.goto('/admin/ot/nueva');
+
+  await page.getByRole('tab', { name: 'Por nombre' }).click();
+  await page.getByLabel('Nombre del cliente').fill('prueba');
+  // Sin RUT no se puede crear la OT: se lista, pero no se elige.
+  await expect(page.getByRole('button', { name: /Cliente sin documento/ })).toBeDisabled();
+  expect(buscados).toEqual(['prueba']);
+  await page.getByRole('button', { name: /Cliente de prueba/ }).click();
+
+  await expect(page.getByText('Confirme que es el cliente correcto')).toBeVisible();
+  await expect(page.getByText('12.345.678-5')).toBeVisible();
+  await expect(page.getByText('912345678')).toBeVisible();
+  await expect(page.getByLabel('Tipo de OT *')).toHaveCount(0);
+
+  // Volver conserva los resultados: se puede elegir otro sin buscar de nuevo.
+  await page.getByRole('button', { name: 'No es este cliente' }).click();
+  await page.getByRole('button', { name: /Cliente de prueba/ }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
+
+  await page.getByLabel('Tipo de OT *').selectOption('REPARACION');
+  await page.getByRole('button', { name: 'Crear OT' }).click();
+  await expect.poll(() => creadas.length).toBe(1);
+  expect(creadas[0]).toMatchObject({ rut_cliente: '12345678-5', tipo_ot: 'REPARACION' });
+});
+
+test('el listado de clientes muestra la comuna de la direccion principal', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/clientes\?/, route => route.fulfill({ json: { total: 1, page: 1, limit: 20, data: [
+    { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+  ] } }));
+  await login(page, 'admin'); await page.goto('/admin/clientes');
+  await expect(page.getByRole('cell', { name: 'El Quisco' })).toBeVisible();
 });
 
 // CU-56: modalidad de resolucion.
@@ -1778,6 +1828,7 @@ async function prepararPuertos(page: Page, puertosCaja: any[]) {
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
   await page.getByLabel('Caja NAP').selectOption({ label: 'NAP-B · Norte (2 sin registro)' });
   return creadas;

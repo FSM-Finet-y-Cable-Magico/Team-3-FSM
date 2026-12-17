@@ -7,18 +7,20 @@ los contenedores de otro.
 
 **Lo nuestro:** cuenta `grupo3`, carpeta `/srv/finet/grupo3`, puertos `8300-8399`.
 
-## Lo que cambia respecto de Railway
+## Antes y ahora
 
-| | Railway | VPS |
+Hasta noviembre de 2026 el backend corría en Railway y la Vista en Vercel.
+**Los dos ya no se usan**: todo corre en la VPS.
+
+| | Antes (Railway y Vercel) | Ahora (VPS) |
 |---|---|---|
-| Aplicación | contenedores de Railway | contenedores nuestros en la VPS |
-| Base de datos | Postgres de Railway | **la misma de Railway**, por su URL pública |
+| Aplicación | contenedores de Railway y build de Vercel | contenedores nuestros en la VPS |
+| Base de datos | Postgres de Railway, compartido con los otros grupos | Postgres propio: el servicio `db` de `docker-compose.vps.yml`, desde el 5-11-2026 |
 | Despliegue | automático al mergear | manual, con `docker compose` |
 | Acceso | URL pública | túnel SSH |
 
-La base **no se mueve**: sigue siendo la compartida con G1, G2 y G8. Por eso el
-compose de la VPS no levanta Postgres. Levantar uno local dejaría dos bases
-distintas y nadie sabría cuál es la buena.
+Las integraciones con G1, G2 y G8 no dependen de compartir la base: viajan por
+el webhook de cierre y por los endpoints de `/api/integraciones`.
 
 ## Primera vez
 
@@ -36,15 +38,17 @@ variables de monitoreo, webhooks y Tomodat, que están en
 
 ```
 # --- Propias de la VPS ---
-# La URL PUBLICA de Railway. La interna (postgres.railway.internal) solo
-# resuelve dentro de Railway y desde aca no se alcanza.
-DATABASE_URL=postgresql://...@junction.proxy.rlwy.net:55656/railway
+# La base del servicio `db` de este compose, siempre por 127.0.0.1: el
+# backend corre en la red del host, donde el nombre `db` no resuelve.
+POSTGRES_USER=
+POSTGRES_PASSWORD=
+DATABASE_URL=postgresql://usuario:clave@127.0.0.1:8305/fsm
 PUBLIC_API_URL=http://127.0.0.1:18300
 FRONTEND_URL=http://127.0.0.1:18301
 
 # --- Obligatorias: sin estas el compose no arranca ---
-JWT_SECRET=<el mismo que Railway, o las sesiones emitidas alla dejan de valer>
-SEED_ADMIN_PASSWORD=<la de Railway>
+JWT_SECRET=<secreto largo y aleatorio; si cambia, se cierran todas las sesiones>
+SEED_ADMIN_PASSWORD=<clave del administrador inicial>
 
 # --- Evidencia fotografica (sin esto no se puede cerrar una OT) ---
 CLOUDINARY_CLOUD_NAME=
@@ -74,50 +78,43 @@ MONITOREO_FUENTE=smartolt
 SMARTOLT_BASE_URL=
 SMARTOLT_API_TOKEN=
 
-# --- Tareas de fondo: APAGADAS mientras Railway siga arriba (ver abajo) ---
-MONITOREO_POLL_ENABLED=false
-MONITOREO_PURGA_ENABLED=false
-AVISOS_MANTENCION_ENABLED=false
+# --- Tareas de fondo: aca van prendidas (ver abajo) ---
+MONITOREO_POLL_ENABLED=true
+MONITOREO_PURGA_ENABLED=true
+AVISOS_MANTENCION_ENABLED=true
 ```
 
-### Apuntar a una base publicada en el loopback de la VPS
+### Apuntar a la base de otro grupo
 
-Si en vez de Railway se usa una base que corre en la propia VPS y esta
-publicada en su loopback (por ejemplo la de otro grupo, en
-`127.0.0.1:15432`), hay que nombrarla `host.docker.internal`, no
-`127.0.0.1`: dentro del contenedor esa direccion es el contenedor mismo. El
-compose ya trae el `extra_hosts` que resuelve ese nombre al host.
+El backend corre en la red del host, así que cualquier base publicada en el
+loopback de la VPS se alcanza por `127.0.0.1` y su puerto: la nuestra en el
+8305, la de G8 en el 15432. Ni el nombre `db` ni `host.docker.internal`
+sirven; el porqué está en el comentario del servicio `backend` del compose.
 
 ```
-DATABASE_URL=postgresql://usuario:clave@host.docker.internal:15432/base?schema=mi_esquema
+DATABASE_URL=postgresql://usuario:clave@127.0.0.1:15432/base?schema=mi_esquema
 ```
 
 El `?schema=` importa cuando la cuenta no es duena de `public`: sin el,
 `prisma migrate deploy` intenta crear las tablas ahi y falla por permisos.
 
-Dos consecuencias de mover la base dentro de la VPS, que conviene decidir
-antes y no despues:
+**Hace falta el puerto abierto.** Mientras el rango asignado siga cerrado en
+el cortafuegos, la unica via de entrada es el tunel SSH, y ni el celular del
+tecnico ni los otros grupos pueden llegar.
 
-- **Railway y Vercel dejan de servir.** Una base publicada en el loopback
-  solo la alcanzan procesos de la propia VPS.
-- **Hace falta el puerto abierto.** Mientras el rango asignado siga cerrado
-  en el cortafuegos, la unica via de entrada es el tunel SSH, y ni el celular
-  del tecnico ni los otros grupos pueden llegar.
+### Tareas de fondo
 
-### Las dos instancias no pueden correr las tareas de fondo a la vez
+Mientras Railway y la VPS compartian la base, las tareas periodicas iban
+apagadas aca para no correr dos veces. Railway ya no corre, asi que **van
+prendidas aca**: si quedan apagadas, no las corre nadie.
 
-Mientras Railway y la VPS sirvan **la misma base**, las tareas periodicas van
-apagadas aca y prendidas solo en Railway. Si corren en las dos:
-
-- **El poller de monitoreo** duplica el consumo del rate limit de SmartOLT, que
-  es de **15 llamadas por hora** y se comparte con los otros tres grupos. A 30
-  minutos de intervalo, dos instancias se llevan 4 de las 15.
-- **Los avisos de mantencion** le llegan dos veces al mismo cliente. Ojo con
-  esta: es la unica que viene prendida por defecto y solo se apaga con el
-  string exacto `false`.
-- **La purga de `monitoreo_ont`** corre dos veces sobre la misma tabla.
-
-Cuando se apague Railway, prenderlas aca.
+- **El poller de monitoreo** consume el rate limit de SmartOLT: **15 llamadas
+  por hora**, compartidas con los otros tres grupos. A 30 minutos de intervalo
+  se lleva 2 de las 15.
+- **Los avisos de mantencion**: en el backend corren salvo que valgan
+  exactamente `false`, pero el compose de la VPS pone `false` por defecto. Por
+  eso hay que poner `true` en el `.env` del servidor.
+- **La purga de `monitoreo_ont`** evita que la tabla crezca sin limite.
 
 ## Levantar
 
@@ -152,9 +149,9 @@ chocar con el de otro grupo —el segundo en levantar falla, y el error no dice
 que el culpable sea otro equipo—. Por eso el compose de la VPS ata todo a
 loopback y usa el rango asignado.
 
-## Pendiente de coordinar
+## Integraciones
 
-Las integraciones con G1, G2 y G8 apuntan hoy a la URL de Railway. Cuando el
-sistema quede en la VPS hay que acordar el cambio con los tres: tanto la URL
-que ellos usan para llamarnos como la que nosotros usamos para avisarles el
-cierre. Un cambio de URL mal hecho ya nos costó un webhook perdido.
+G1, G2 y G8 ya nos llaman en la URL de la VPS (confirmado el 17-12-2026), y
+nosotros les avisamos el cierre en la suya (`CIERRE_WEBHOOK_*_URL`). Si alguna
+URL vuelve a cambiar, hay que acordarlo antes con el grupo: un cambio de URL mal
+hecho ya nos costó un webhook perdido.

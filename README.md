@@ -2,7 +2,9 @@
 
 Sistema de Gestión de Órdenes de Trabajo (FSM) para técnicos en terreno.
 
-**Stack:** NestJS · Prisma · PostgreSQL (Railway) · SvelteKit · Tailwind CSS
+**Stack:** NestJS · Prisma · PostgreSQL · SvelteKit · Tailwind CSS
+
+**Producción:** la VPS de FiNet. Ver [docs/despliegue-vps.md](docs/despliegue-vps.md).
 
 ---
 
@@ -100,7 +102,7 @@ Abrir en el navegador: [http://localhost:5173](http://localhost:5173)
 
 ## Alternativa: Docker Compose
 
-Levanta Postgres + backend + frontend con un solo comando, contra una base **local y aislada** (no la de Railway). Útil para probar en una máquina sin Node instalado, o sin tocar la base compartida.
+Levanta Postgres + backend + frontend con un solo comando, contra una base **local y aislada** (no la de la VPS). Útil para probar en una máquina sin Node instalado, o sin tocar la base compartida.
 
 ```bash
 cp .env.example .env   # el de la raíz del repo — no confundir con fsm/backend/.env.example ni fsm/frontend/.env.example, que son para el flujo manual de arriba
@@ -175,7 +177,7 @@ fsm/
 
 ## Base de datos
 
-El entorno compartido usa Railway (entre los 4 grupos del proyecto); el desarrollo y las pruebas deben usar una base local aislada o dobles en memoria.
+Producción corre en la VPS de FiNet, con su propia base Postgres (ver [docs/despliegue-vps.md](docs/despliegue-vps.md)). El desarrollo y las pruebas deben usar una base local aislada o dobles en memoria.
 **No ejecutar `prisma db push` ni `prisma migrate dev`** sin coordinar con el equipo — afecta tablas compartidas.
 
 Para cambios de schema, coordinar en el canal del equipo primero.
