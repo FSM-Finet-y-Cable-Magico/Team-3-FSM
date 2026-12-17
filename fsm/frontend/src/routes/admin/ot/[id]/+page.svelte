@@ -13,6 +13,7 @@
   import { urlTransformada } from '$lib/utils/cloudinary';
   import { urlSegura } from '$lib/utils/url';
   import { estadoPotencia, POTENCIA_MINIMA_DBM, POTENCIA_MAXIMA_DBM } from '$lib/utils/potencia';
+  import { armarBloqueHorario } from '$lib/utils/bloque-horario';
 
   let token = '';
   let rol = $state('');
@@ -30,19 +31,7 @@
   let asignarHora = $state('');
   let asignando = $state(false);
 
-  function buildBloqueAsignar(): string | undefined {
-    if (!asignarDia || !asignarMes || !asignarAnio || !asignarHora) return undefined;
-    const dd = String(asignarDia).padStart(2, '0');
-    const mm = String(asignarMes).padStart(2, '0');
-    const yyyy = String(asignarAnio);
-    const off = new Date().getTimezoneOffset();
-    const sign = off <= 0 ? '+' : '-';
-    const oh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
-    const om = String(Math.abs(off) % 60).padStart(2, '0');
-    const iso = `${yyyy}-${mm}-${dd}T${asignarHora}:00${sign}${oh}:${om}`;
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? undefined : d.toISOString();
-  }
+  const buildBloqueAsignar = () => armarBloqueHorario(asignarDia, asignarMes, asignarAnio, asignarHora);
   let asignarError = $state('');
 
   let mostrarModalCancelar = $state(false);
@@ -274,6 +263,61 @@
     }
   }
 
+  // SC-228: el jefe tecnico mueve la fecha de la visita.
+  let mostrarModalReagendar = $state(false);
+  let reagendarDia = $state('');
+  let reagendarMes = $state('');
+  let reagendarAnio = $state('');
+  let reagendarHora = $state('');
+  let motivoReagendar = $state<ordenesApi.MotivoReagendar | ''>('');
+  let comentarioReagendar = $state('');
+  let reagendando = $state(false);
+  let reagendarError = $state('');
+  let avisosAnulados = $state(0);
+
+  function cerrarModalReagendar() {
+    mostrarModalReagendar = false;
+    reagendarError = '';
+  }
+
+  async function confirmarReagendar() {
+    const fecha = armarBloqueHorario(reagendarDia, reagendarMes, reagendarAnio, reagendarHora);
+    const comentario = comentarioReagendar.trim();
+    if (!fecha) {
+      reagendarError = 'Indique la nueva fecha y hora';
+      return;
+    }
+    if (!motivoReagendar) {
+      reagendarError = 'Seleccione el motivo';
+      return;
+    }
+    if (motivoReagendar === 'OTRO' && !comentario) {
+      reagendarError = 'Indique el motivo en el comentario';
+      return;
+    }
+    reagendando = true;
+    reagendarError = '';
+    try {
+      const { avisos_anulados, ...actualizada } = await ordenesApi.reagendarOT(token, idOT, {
+        fecha_programada: fecha,
+        motivo: motivoReagendar,
+        ...(comentario && { comentario }),
+      });
+      ot = actualizada;
+      avisosAnulados = avisos_anulados;
+      // El aviso que se mostraba era para la fecha anterior.
+      if (avisos_anulados > 0) avisoHecho = null;
+      mostrarModalReagendar = false;
+      reagendarDia = reagendarMes = reagendarAnio = reagendarHora = '';
+      motivoReagendar = '';
+      comentarioReagendar = '';
+    } catch (err) {
+      reagendarError = err instanceof Error ? err.message : 'Error al reagendar';
+    } finally {
+      reagendando = false;
+    }
+  }
+
   /**
    * Parte un texto en tramos de texto y de URL para poder renderizar los links
    * sin usar {@html}: las observaciones incluyen lo que escriben los técnicos
@@ -460,6 +504,12 @@
           </p>
         {/if}
 
+        {#if avisosAnulados > 0}
+          <p role="status" class="mb-4 text-sm text-amber-800">
+            La OT tenía un aviso de mantención programado; se anuló porque era para la fecha anterior. Vuelva a programarlo.
+          </p>
+        {/if}
+
         <!-- CU-56: el jefe tecnico puede resolverla sin visita. -->
         {#if (rol === 'ADMIN' || rol === 'JEFE_TECNICO') && ot.estado !== 'PENDIENTE_APROBACION'}
           <button onclick={() => (mostrarModalRemoto = true)} class="btn-texto mb-4">Resolver a distancia</button>
@@ -518,6 +568,12 @@
             >
               {asignando ? 'Asignando...' : 'Asignar técnico'}
             </button>
+            <button
+              onclick={() => (mostrarModalReagendar = true)}
+              class="btn btn-secundario"
+            >
+              Reagendar
+            </button>
           </div>
 
         {:else if ot.estado === 'ASIGNADA' && (rol === 'ADMIN' || rol === 'JEFE_TECNICO')}
@@ -540,6 +596,12 @@
               class="btn btn-secundario text-amber-800 border-amber-300 bg-amber-50 hover:bg-amber-100"
             >
               Cliente ausente
+            </button>
+            <button
+              onclick={() => (mostrarModalReagendar = true)}
+              class="btn btn-secundario"
+            >
+              Reagendar
             </button>
           </div>
 
@@ -637,13 +699,20 @@
         {:else if ot.estado === 'PENDIENTE_CLIENTE_AUSENTE'}
           {#if rol === 'ADMIN' || rol === 'JEFE_TECNICO' || ot.id_tecnico === userId}
             <div class="flex gap-3 flex-wrap">
-              <button
-                onclick={() => cambiarEstado('ASIGNADA')}
-                disabled={cambiandoEstado}
-                class="btn btn-primario"
-              >
-                {cambiandoEstado ? 'Reintentando...' : 'Reintentar visita'}
-              </button>
+              {#if rol === 'ADMIN' || rol === 'JEFE_TECNICO'}
+                <!-- SC-228: el jefe reagenda con fecha nueva; reintentar dejaba la fecha vencida. -->
+                <button onclick={() => (mostrarModalReagendar = true)} class="btn btn-primario">
+                  Reagendar
+                </button>
+              {:else}
+                <button
+                  onclick={() => cambiarEstado('ASIGNADA')}
+                  disabled={cambiandoEstado}
+                  class="btn btn-primario"
+                >
+                  {cambiandoEstado ? 'Reintentando...' : 'Reintentar visita'}
+                </button>
+              {/if}
               {#if rol === 'ADMIN' || rol === 'JEFE_TECNICO'}
                 <button
                   onclick={() => (mostrarModalCancelar = true)}
@@ -654,7 +723,9 @@
               {/if}
             </div>
             <p class="text-xs text-gray-400 mt-3">
-              Reintentar devuelve la OT a ASIGNADA con el mismo técnico y limpia la observación de cliente ausente.
+              {rol === 'ADMIN' || rol === 'JEFE_TECNICO'
+                ? 'Reagendar devuelve la OT a ASIGNADA con el mismo técnico y la nueva fecha.'
+                : 'Reintentar devuelve la OT a ASIGNADA con el mismo técnico y limpia la observación de cliente ausente.'}
             </p>
           {:else}
             <p class="text-sm text-gray-500">
@@ -863,6 +934,57 @@
         </div>
       </div>
     {/if}
+  </div>
+{/if}
+
+<!-- Modal reagendar (SC-228) -->
+{#if mostrarModalReagendar}
+  <div class="fixed inset-0 bg-black/40 flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-labelledby="titulo-reagendar">
+    <div class="bg-white rounded-xl shadow-xl p-6 w-full max-w-md mx-4 space-y-3">
+      <h3 id="titulo-reagendar" class="font-semibold text-gray-800">Reagendar OT #{ot?.id_ot}</h3>
+      <p class="text-sm text-gray-600">
+        Fecha actual: {ot?.fecha_programada ? formatFecha(ot.fecha_programada) : 'Sin fecha'}
+      </p>
+      <fieldset>
+        <legend class="block text-sm font-medium text-gray-700 mb-2">Nueva fecha</legend>
+        <div class="flex items-center gap-1 flex-wrap">
+          <input id="reagendar-dia" aria-label="Día" type="number" min="1" max="31" bind:value={reagendarDia} placeholder="DD"
+            class="w-14 border rounded-lg px-2 py-2 text-sm text-center text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <span class="text-gray-400 font-medium">/</span>
+          <input id="reagendar-mes" aria-label="Mes" type="number" min="1" max="12" bind:value={reagendarMes} placeholder="MM"
+            class="w-14 border rounded-lg px-2 py-2 text-sm text-center text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <span class="text-gray-400 font-medium">/</span>
+          <input id="reagendar-anio" aria-label="Año" type="number" min="2024" max="2099" bind:value={reagendarAnio} placeholder="AAAA"
+            class="w-20 border rounded-lg px-2 py-2 text-sm text-center text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <span class="text-gray-400 text-xs ml-1">a las</span>
+          <input id="reagendar-hora" aria-label="Hora" type="time" bind:value={reagendarHora}
+            class="border rounded-lg px-2 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+      </fieldset>
+      <label class="block text-sm font-medium text-gray-700" for="reagendar-motivo">Motivo</label>
+      <select id="reagendar-motivo" bind:value={motivoReagendar}
+        class="w-full border rounded-lg px-3 py-2 text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <option value="">Seleccione motivo</option>
+        {#each Object.entries(ordenesApi.MOTIVOS_REAGENDAR) as [valor, texto] (valor)}
+          <option value={valor}>{texto}</option>
+        {/each}
+      </select>
+      <label class="block text-sm font-medium text-gray-700" for="reagendar-comentario">
+        Comentario <span class="text-gray-400 text-xs">{motivoReagendar === 'OTRO' ? '(obligatorio)' : '(opcional)'}</span>
+      </label>
+      <textarea id="reagendar-comentario" bind:value={comentarioReagendar} rows={3} maxlength={500}
+        class="w-full border rounded-lg px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+        placeholder="Ej: El cliente llamó y no estará el jueves"></textarea>
+      {#if reagendarError}
+        <p class="text-red-500 text-sm">{reagendarError}</p>
+      {/if}
+      <div class="flex gap-3">
+        <button onclick={cerrarModalReagendar} class="flex-1 btn btn-secundario text-sm">Volver</button>
+        <button onclick={confirmarReagendar} disabled={reagendando} class="flex-1 btn btn-primario text-sm">
+          {reagendando ? 'Reagendando...' : 'Reagendar'}
+        </button>
+      </div>
+    </div>
   </div>
 {/if}
 

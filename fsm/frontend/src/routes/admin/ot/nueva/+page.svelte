@@ -8,6 +8,7 @@
   import * as clientesApi from '$lib/api/clientes.api';
   import RutInput from '$lib/components/RutInput.svelte';
   import SelectorPuerto from '$lib/components/SelectorPuerto.svelte';
+  import { armarBloqueHorario } from '$lib/utils/bloque-horario';
 
   let token = $state('');
 
@@ -29,19 +30,7 @@
   let bloqueHora = $state('');
   let observaciones = $state('');
 
-  function buildBloqueHorario(): string | undefined {
-    if (!bloqueDia || !bloqueMes || !bloqueAnio || !bloqueHora) return undefined;
-    const dd = String(bloqueDia).padStart(2, '0');
-    const mm = String(bloqueMes).padStart(2, '0');
-    const yyyy = String(bloqueAnio);
-    const off = new Date().getTimezoneOffset();
-    const sign = off <= 0 ? '+' : '-';
-    const oh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
-    const om = String(Math.abs(off) % 60).padStart(2, '0');
-    const iso = `${yyyy}-${mm}-${dd}T${bloqueHora}:00${sign}${oh}:${om}`;
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? undefined : d.toISOString();
-  }
+  const buildBloqueHorario = () => armarBloqueHorario(bloqueDia, bloqueMes, bloqueAnio, bloqueHora);
   let creando = $state(false);
   let crearError = $state('');
 

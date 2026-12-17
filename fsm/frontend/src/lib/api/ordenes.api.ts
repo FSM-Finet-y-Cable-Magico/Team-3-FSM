@@ -178,6 +178,31 @@ export async function cambiarPrioridad(
   });
 }
 
+/** SC-228: por qué se mueve la fecha de la visita. Mismo catálogo que el backend. */
+export const MOTIVOS_REAGENDAR = {
+  TECNICO_NO_PUEDE: 'Técnico no puede asistir',
+  CLIENTE_NO_PUEDE: 'Cliente no estará',
+  CLIENTE_AUSENTE: 'Cliente ausente',
+  OTRO: 'Otro',
+} as const;
+export type MotivoReagendar = keyof typeof MOTIVOS_REAGENDAR;
+
+/**
+ * SC-228: cambia la fecha programada. Desde cliente ausente la OT vuelve a
+ * ASIGNADA. `avisos_anulados` cuenta los avisos de mantención que se anularon
+ * porque eran para la fecha anterior.
+ */
+export async function reagendarOT(
+  token: string,
+  id: number,
+  dto: { fecha_programada: string; motivo: MotivoReagendar; comentario?: string },
+): Promise<OT & { avisos_anulados: number }> {
+  return fetchApi(token, `${API_URL}/api/ordenes/${id}/reagendar`, {
+    method: 'PATCH',
+    body: JSON.stringify(dto),
+  });
+}
+
 export async function asignarTecnico(
   token: string,
   id: number,
