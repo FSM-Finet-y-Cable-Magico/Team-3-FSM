@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { Test, TestingModule } from '@nestjs/testing';
 import { CLIENTE_SIN_BAJA, ClientesService } from './clientes.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { ReparacionesRecurrentesService } from '../ordenes/reparaciones-recurrentes.service.js';
 
 describe('busqueda de clientes por criterios multiples', () => {
   const findMany = jest.fn(async (_args?: any) => []);
   const count = jest.fn(async (_args?: any) => 0);
+  // Ids que devuelve la busqueda por nombre sin tildes.
+  const queryRaw = jest.fn(async (..._args: any[]) => [{ id_cliente: 3 }, { id_cliente: 9 }]);
   let moduleRef: TestingModule;
   let service: ClientesService;
 
@@ -22,7 +25,7 @@ describe('busqueda de clientes por criterios multiples', () => {
           useValue: { evaluar: jest.fn(async () => ({ activa: false, total_reparaciones_30_dias: 0, ots: [] })) },
         },
         ClientesService,
-        { provide: PrismaService, useValue: { cliente: { findMany, count } } },
+        { provide: PrismaService, useValue: { cliente: { findMany, count }, $queryRaw: queryRaw } },
       ],
     }).compile();
     service = moduleRef.get(ClientesService);
@@ -42,11 +45,26 @@ describe('busqueda de clientes por criterios multiples', () => {
     expect(count.mock.calls[0][0].where).toEqual(whereUsado());
   });
 
-  it('busca nombre y direccion sin distinguir mayusculas', async () => {
-    await service.listarClientes(1, 1, 20, { nombre: 'juan', direccion: 'alameda' });
+  it('busca el nombre sin distinguir tildes ni mayusculas, dentro de la empresa', async () => {
+    // Por telefono se dicta "Perez" y el CRM guarda "Pérez".
+    await service.listarClientes(7, 1, 20, { nombre: '  PÉREZ Muñoz ' });
+
+    const [sql] = queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
+    expect(sql.sql).toContain('translate(');
+    expect(sql.values).toEqual(expect.arrayContaining([7, 'perez munoz']));
+    expect(whereUsado().id_cliente).toEqual({ in: [3, 9] });
+    expect(whereUsado().nombre_completo).toBeUndefined();
+  });
+
+  it('sin filtro de nombre no hace la consulta aparte', async () => {
+    await service.listarClientes(1, 1, 20, { direccion: 'alameda' });
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('busca la direccion sin distinguir mayusculas', async () => {
+    await service.listarClientes(1, 1, 20, { direccion: 'alameda' });
     const where = whereUsado();
 
-    expect(where.nombre_completo).toEqual({ contains: 'juan', mode: 'insensitive' });
     expect(where.direcciones).toEqual({
       some: { direccion_completa: { contains: 'alameda', mode: 'insensitive' } },
     });
@@ -78,7 +96,7 @@ describe('busqueda de clientes por criterios multiples', () => {
     await service.listarClientes(1, 1, 20, { nombre: 'juan', telefono: '5678' });
     const where = whereUsado();
 
-    expect(where.nombre_completo).toBeDefined();
+    expect(where.id_cliente).toEqual({ in: [3, 9] });
     expect(where.telefono).toEqual({ contains: '5678' });
     expect(where.OR).toBeUndefined();
   });

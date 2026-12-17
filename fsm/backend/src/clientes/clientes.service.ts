@@ -13,6 +13,7 @@ import {
   validarRut,
   variantesRut,
 } from '../common/utils/rut.util.js';
+import { sinTildes, sqlSinTildes } from '../common/utils/texto.util.js';
 import {
   ADVERTENCIA_DIRECCION,
   direccionConAntecedentes,
@@ -280,6 +281,20 @@ export class ClientesService {
     const direccion = limpiar(filtros.direccion);
     const zona = limpiar(filtros.zona);
 
+    // Por telefono el nombre llega dictado y sin tildes, y el CRM lo guarda
+    // como lo escribio cada uno: "Perez" tiene que encontrar a "Pérez". Prisma
+    // no compara sin tildes, asi que los ids salen antes, igual que con la
+    // zona. id_empresa va aca tambien: $queryRaw no pasa por ningun filtro
+    // automatico.
+    const porNombre = nombre
+      ? (
+          await this.prisma.$queryRaw<{ id_cliente: number }[]>(Prisma.sql`
+            SELECT id_cliente FROM cliente
+             WHERE id_empresa = ${id_empresa}
+               AND strpos(${sqlSinTildes('nombre_completo')}, ${sinTildes(nombre)}) > 0`)
+        ).map((r) => r.id_cliente)
+      : [];
+
     // RF-54: zona. Sale de la ONT (SmartOLT) o de la caja del puerto; ver zonaDe.
     // registro_ont no tiene relacion con cliente en el esquema, asi que sus ids
     // se buscan antes.
@@ -298,7 +313,7 @@ export class ClientesService {
       id_empresa,
       // En AND y no como OR suelto: el filtro de zona ya usa la clave OR.
       AND: [CLIENTE_SIN_BAJA],
-      ...(nombre && { nombre_completo: { contains: nombre, mode: 'insensitive' } }),
+      ...(nombre && { id_cliente: { in: porNombre } }),
       // La columna guarda dos grafias a la vez --mitad "12345678-5" y mitad
       // "123456785"-- porque los cuatro grupos escriben en ella. filtroRut
       // compara contra todas; ver variantesRut.
