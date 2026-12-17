@@ -1,9 +1,9 @@
 import adapter from '@sveltejs/adapter-auto';
 import adapterNode from '@sveltejs/adapter-node';
 
-// Vercel (producción actual) sigue resuelto por adapter-auto. El Dockerfile
-// setea BUILD_ADAPTER=node para que el build dentro del contenedor genere un
-// server Node standalone en vez de funciones serverless de Vercel.
+// En la VPS, el Dockerfile setea BUILD_ADAPTER=node para que el build dentro
+// del contenedor genere un server Node standalone. Sin esa variable (por
+// ejemplo, `npm run build` en local) queda adapter-auto.
 const useNodeAdapter = process.env.BUILD_ADAPTER === 'node';
 
 /** @type {import('@sveltejs/kit').Config} */
