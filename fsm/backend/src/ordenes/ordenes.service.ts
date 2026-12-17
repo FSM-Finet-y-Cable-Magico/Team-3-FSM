@@ -47,7 +47,11 @@ const RESULTADO_LLAMADA = {
   SIN_RESPUESTA: 'SIN_RESPUESTA',
   SIN_CONTACTO: 'SIN_CONTACTO',
 } as const;
-const MAX_INTENTOS_LLAMADA = 3;
+// Un solo intento (decidido el 17-12-2026). Si no contesta, la llamada se
+// cierra como SIN_CONTACTO en vez de agendar otra a las 2 horas. Las que
+// quedaron SIN_RESPUESTA con la regla anterior (3 intentos) se cierran en su
+// proximo intento.
+const MAX_INTENTOS_LLAMADA = 1;
 const HORAS_ENTRE_INTENTOS = 2;
 import { ESTADO_TICKET } from '../tickets/tickets.constants.js';
 import { ESTADO_PUERTO } from '../planta-externa/dto/editar-topologia.dto.js';
@@ -1294,7 +1298,7 @@ export class OrdenesService {
    *  - NO_CONFORME: nueva OT de REPARACION, prioridad ALTA, para el mismo
    *    cliente y direccion, con el reclamo en las observaciones. Si la OT
    *    venia de un ticket, el ticket se reactiva y pasa a la OT nueva.
-   *  - SIN_RESPUESTA: otro intento a las 2 horas; al tercero queda
+   *  - SIN_RESPUESTA: con un solo intento (MAX_INTENTOS_LLAMADA) queda
    *    SIN_CONTACTO, "Conformidad no confirmada por falta de contacto".
    */
   async registrarLlamadaCortesia(id_ot: number, dto: RegistrarLlamadaDto, user: UsuarioAutenticado) {
