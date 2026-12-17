@@ -11,15 +11,7 @@
   import * as clientesApi from '$lib/api/clientes.api';
   import RutInput from '$lib/components/RutInput.svelte';
 
-  interface ClienteListItem {
-    id_cliente: number;
-    rut: string;
-    nombre_completo: string;
-    estado: string;
-    es_conflictivo: boolean;
-    fecha_creacion: string;
-    direccion_principal?: { direccion_completa: string; comuna: string; ciudad?: string };
-  }
+  type ClienteListItem = clientesApi.ClienteListado;
 
   let token = '';
   let rol = $state('');
@@ -226,7 +218,7 @@
                 {c.estado}
               </span>
             </td>
-            <td class="px-6 py-4 text-sm text-slate-500">{c.direccion_principal?.comuna ?? '—'}</td>
+            <td class="px-6 py-4 text-sm text-slate-500">{c.direcciones?.[0]?.comuna || '—'}</td>
             <td class="px-6 py-4">
               {#if c.es_conflictivo}
                 <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">Sí</span>
