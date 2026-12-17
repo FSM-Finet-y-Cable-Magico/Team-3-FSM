@@ -63,6 +63,17 @@ export class ReportesController {
     return this.reportes.resumenMateriales(this.empresaDe(user, empresa), fecha);
   }
 
+  /** SC-240: consumo del mes y promedios, para planificar la compra. */
+  @Roles('ADMIN', 'JEFE_TECNICO')
+  @Get('materiales/mensual')
+  consumoMensual(
+    @CurrentUser() user: UsuarioAutenticado,
+    @Query('mes') mes?: string,
+    @Query('empresa') empresa?: string,
+  ) {
+    return this.reportes.consumoMensual(this.empresaDe(user, empresa), mes);
+  }
+
   /** RF-38 (b) / CU-26: el usuario elige el rango. */
   @Roles('ADMIN', 'JEFE_TECNICO')
   @Get('on-demand')
