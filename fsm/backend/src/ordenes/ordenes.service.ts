@@ -1,5 +1,5 @@
 import { normalizarPaginacion } from '../common/utils/paginacion.util.js';
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
 import { Prisma, type orden_trabajo } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ReparacionesRecurrentesService } from './reparaciones-recurrentes.service.js';
@@ -32,6 +32,9 @@ import { AprobarCierreDto } from './dto/aprobar-cierre.dto.js';
 import { RechazarCierreDto } from './dto/rechazar-cierre.dto.js';
 import { ResolverRemotoDto } from './dto/resolver-remoto.dto.js';
 import { RegistrarLlamadaDto } from './dto/registrar-llamada.dto.js';
+import { ReagendarOtDto } from './dto/reagendar-ot.dto.js';
+import { ACCION_REAGENDAR, ESTADOS_REAGENDABLES, observacionReagendamiento } from './reagendar-ot.js';
+import { ESTADO_PROGRAMADO } from '../notificaciones/avisos-mantencion.service.js';
 
 /**
  * CU-31: resultados de la llamada de cortesia. Entran en
@@ -509,6 +512,94 @@ export class OrdenesService {
     });
 
     return this.prisma.orden_trabajo.findFirst({ where: { id_ot } });
+  }
+
+  /**
+   * SC-228: el jefe tecnico mueve la fecha de la visita (el tecnico no alcanza,
+   * el cliente avisa que no estara, o no estaba). Sin migracion: el registro
+   * legible va al historial y el estructurado a la auditoria.
+   *
+   * Desde cliente ausente la OT vuelve a ASIGNADA con el mismo tecnico, como
+   * "Reintentar visita", pero con una fecha que no esta vencida.
+   *
+   * Los avisos de mantencion PROGRAMADO se anulan: su hora de envio y su texto
+   * se calcularon con la fecha vieja.
+   */
+  async reagendarOT(
+    id_ot: number,
+    dto: ReagendarOtDto,
+    userId: number,
+    id_empresa: number,
+    ahora = new Date(),
+  ) {
+    const ot = await this.prisma.orden_trabajo.findFirst({ where: { id_ot, id_empresa } });
+    if (!ot) throw new NotFoundException('OT no encontrada');
+    if (!ESTADOS_REAGENDABLES.includes(ot.estado)) {
+      throw new BadRequestException(`No se puede reagendar una OT en estado ${ot.estado}`);
+    }
+    const comentario = dto.comentario?.trim() || null;
+    if (dto.motivo === 'OTRO' && !comentario) {
+      throw new BadRequestException('Indique el motivo en el comentario');
+    }
+    const nueva = new Date(dto.fecha_programada);
+    if (nueva.getTime() <= ahora.getTime()) {
+      throw new BadRequestException('La nueva fecha debe ser futura');
+    }
+    if (ot.fecha_programada && ot.fecha_programada.getTime() === nueva.getTime()) {
+      throw new BadRequestException('La nueva fecha es igual a la actual');
+    }
+
+    const desdeAusente = ot.estado === 'PENDIENTE_CLIENTE_AUSENTE';
+    const estadoNuevo = desdeAusente ? 'ASIGNADA' : ot.estado;
+
+    const avisos_anulados = await this.prisma.$transaction(async (tx) => {
+      // El estado leido va en el where: si otro jefe la cancelo o el tecnico la
+      // inicio entretanto, no se escribe nada (sin esto, una CANCELADA volvia a
+      // ASIGNADA con su puerto ya liberado).
+      const { count: tocadas } = await tx.orden_trabajo.updateMany({
+        where: { id_ot, estado: ot.estado },
+        data: {
+          fecha_programada: nueva,
+          ...(desdeAusente && { estado: estadoNuevo, obs_cliente_ausente: null }),
+        },
+      });
+      if (tocadas === 0) {
+        throw new ConflictException('La OT cambió de estado mientras se reagendaba. Recargue e intente de nuevo.');
+      }
+      await tx.historial_ot.create({
+        data: {
+          id_ot,
+          id_usuario: userId,
+          estado_anterior: ot.estado,
+          estado_nuevo: estadoNuevo,
+          observaciones: observacionReagendamiento(ot.fecha_programada, nueva, dto.motivo, comentario),
+          fecha_hora: new Date(),
+        },
+      });
+      await tx.log_auditoria.create({
+        data: {
+          id_usuario: userId,
+          accion: ACCION_REAGENDAR,
+          entidad_afectada: 'orden_trabajo',
+          id_entidad_afectada: id_ot,
+          valor_anterior: { fecha_programada: ot.fecha_programada?.toISOString() ?? null, estado: ot.estado },
+          valor_nuevo: {
+            fecha_programada: nueva.toISOString(),
+            estado: estadoNuevo,
+            motivo: dto.motivo,
+            comentario,
+          },
+          fecha_hora: new Date(),
+        },
+      });
+      const { count } = await tx.log_notificacion.deleteMany({
+        where: { id_ot, estado_envio: ESTADO_PROGRAMADO },
+      });
+      return count;
+    });
+
+    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    return { ...(await this.obtenerDetalle(id_ot, id_empresa)), avisos_anulados };
   }
 
   private asegurarAcceso<T extends Pick<orden_trabajo, 'id_tecnico'>>(

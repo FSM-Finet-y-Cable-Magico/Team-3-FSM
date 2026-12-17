@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { urlMiniaturaEvidencia } from '../src/lib/utils/cloudinary';
 import { urlSegura } from '../src/lib/utils/url';
+import { armarBloqueHorario } from '../src/lib/utils/bloque-horario';
 
 const imagen = readFileSync(new URL('../static/logo_finet.png', import.meta.url));
 const archivo = { name: 'evidencia.png', mimeType: 'image/png', buffer: imagen };
@@ -13,7 +14,7 @@ const ot = { id_ot: 1, id_tecnico: 7, id_empresa: 1, id_cliente: 1, tipo_ot: 'IN
 
 async function preparar(page: Page) {
   page.on('pageerror', error => console.error('Error de navegador:', error.message));
-  const registro = { cierres: [] as unknown[], estados: [] as Record<string, unknown>[], clientes: 0, fotos: 0, imagenesRemotas: 0, pendientes: [] as Route[], modo: 'ok', equiposCaidos: false, tokenVencido: false, estadoFalla: false, tecnicos: [] as any[], detenidas: [] as any[], descartadas: [] as number[], reasignaciones: [] as any[], prioridades: [] as any[], alertas: [] as any[], destinatarios: null as any, avisos: [] as any[], configuracion: { umbral: null as number | null, guardados: [] as (number | null)[] }, plantillas: [{ id_plantilla: 5, id_empresa: 1, tipo_evento: 'FALLA', canal: 'SMS', contenido_texto: 'Hola', tiempo_estimado_reparacion: '1 hora', activa: true, es_base: false, editable: true, variables_usadas: [] }] as any[] };
+  const registro = { cierres: [] as unknown[], estados: [] as Record<string, unknown>[], clientes: 0, fotos: 0, imagenesRemotas: 0, pendientes: [] as Route[], modo: 'ok', equiposCaidos: false, tokenVencido: false, estadoFalla: false, tecnicos: [] as any[], detenidas: [] as any[], descartadas: [] as number[], reasignaciones: [] as any[], prioridades: [] as any[], alertas: [] as any[], destinatarios: null as any, avisos: [] as any[], reagendamientos: [] as any[], avisosAnulados: 0, configuracion: { umbral: null as number | null, guardados: [] as (number | null)[] }, plantillas: [{ id_plantilla: 5, id_empresa: 1, tipo_evento: 'FALLA', canal: 'SMS', contenido_texto: 'Hola', tiempo_estimado_reparacion: '1 hora', activa: true, es_base: false, editable: true, variables_usadas: [] }] as any[] };
   await page.addInitScript(() => {
     const urls = { creadas: [] as string[], liberadas: [] as string[] };
     Object.assign(window, { urlsDePrueba: urls });
@@ -120,6 +121,11 @@ async function preparar(page: Page) {
       registro.reasignaciones.push({ id_ot: Number(ruta.split('/').at(-2)), ...req.postDataJSON() });
       registro.detenidas = [];
       return responder(ot);
+    }
+    if (/\/ordenes\/\d+\/reagendar$/.test(ruta)) {
+      const cuerpo = req.postDataJSON();
+      registro.reagendamientos.push(cuerpo);
+      return responder({ ...ot, estado: 'ASIGNADA', fecha_programada: cuerpo.fecha_programada, avisos_anulados: registro.avisosAnulados });
     }
     if (/\/ordenes\/\d+\/prioridad$/.test(ruta)) {
       const id = Number(ruta.split('/').at(-2));
@@ -2074,4 +2080,120 @@ test('MOD RF-04: el tecnico ve en su tarjeta por que le rechazaron el cierre', a
   }], page: 1, limit: 20, total: 1 } }));
   await login(page);
   await expect(page.getByText('Cierre rechazado: Falta la foto de la roseta')).toBeVisible();
+});
+
+test.describe('SC-228: reagendar la fecha de una OT', () => {
+  // El jefe elige la hora en su reloj; el instante que viaja tiene que ser el
+  // de Santiago, que es donde opera la empresa.
+  test.use({ timezoneId: 'America/Santiago' });
+  const otEn = (estado: string, extra: Record<string, unknown> = {}) => ({
+    ...ot, estado, fecha_programada: '2026-12-17T13:00:00.000Z', ...extra,
+  });
+  async function abrir(page: Page, otServida: Record<string, unknown>) {
+    const registro = await preparar(page);
+    await page.route('http://127.0.0.1:3000/api/ordenes/1', route => route.fulfill({ json: otServida }));
+    await login(page, 'admin');
+    await page.goto('/admin/ot/1');
+    return registro;
+  }
+  async function llenar(page: Page, { dia = '19', mes = '12', anio = '2026', hora = '15:00', motivo = 'Cliente no estará', comentario = '' } = {}) {
+    const dialogo = page.getByRole('dialog');
+    if (dia) await dialogo.locator('#reagendar-dia').fill(dia);
+    if (mes) await dialogo.locator('#reagendar-mes').fill(mes);
+    if (anio) await dialogo.locator('#reagendar-anio').fill(anio);
+    if (hora) await dialogo.locator('#reagendar-hora').fill(hora);
+    if (motivo) await dialogo.locator('#reagendar-motivo').selectOption({ label: motivo });
+    if (comentario) await dialogo.locator('#reagendar-comentario').fill(comentario);
+    return dialogo;
+  }
+
+  test('el jefe reagenda una OT asignada con fecha, motivo y comentario', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { comentario: 'Llamó, no estará el jueves' });
+    await expect(dialogo.getByText('Fecha actual: 17-12-2026')).toBeVisible();
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(registro.reagendamientos).toEqual([
+      { fecha_programada: '2026-12-19T18:00:00.000Z', motivo: 'CLIENTE_NO_PUEDE', comentario: 'Llamó, no estará el jueves' },
+    ]);
+  });
+
+  test('sin fecha completa no se envia y lo dice', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { hora: '' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('Indique la nueva fecha y hora')).toBeVisible();
+    expect(registro.reagendamientos).toEqual([]);
+  });
+
+  test('con motivo Otro pide el comentario antes de enviar', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { motivo: 'Otro' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('Indique el motivo en el comentario')).toBeVisible();
+    expect(registro.reagendamientos).toEqual([]);
+  });
+
+  test('en cliente ausente el jefe ve Reagendar y no Reintentar visita', async ({ page }) => {
+    await abrir(page, otEn('PENDIENTE_CLIENTE_AUSENTE', { obs_cliente_ausente: 'No abrió nadie' }));
+    await expect(page.getByRole('button', { name: 'Reagendar', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reintentar visita' })).toHaveCount(0);
+  });
+
+  test('una OT pendiente sin fecha tambien se puede reagendar', async ({ page }) => {
+    await abrir(page, otEn('PENDIENTE', { id_tecnico: null, fecha_programada: null }));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    await expect(page.getByRole('dialog').getByText('Fecha actual: Sin fecha')).toBeVisible();
+  });
+
+  test('si se anulo un aviso de mantencion, lo informa', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    registro.avisosAnulados = 1;
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page);
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(page.getByText('se anuló porque era para la fecha anterior')).toBeVisible();
+  });
+
+  test('si el servidor rechaza, el error queda en el modal y lo escrito no se pierde', async ({ page }) => {
+    await abrir(page, otEn('ASIGNADA'));
+    await page.route('http://127.0.0.1:3000/api/ordenes/1/reagendar', route =>
+      route.fulfill({ status: 400, json: { message: 'No se puede reagendar una OT en estado EN_CURSO', statusCode: 400 } }));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { comentario: 'Llamó' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('No se puede reagendar una OT en estado EN_CURSO')).toBeVisible();
+    await expect(dialogo.locator('#reagendar-comentario')).toHaveValue('Llamó');
+  });
+});
+
+test.describe('armarBloqueHorario: la hora elegida no se corre', () => {
+  // Chile cambia de hora en abril y septiembre. El desfase tiene que ser el de
+  // la fecha elegida, no el de hoy: reagendar en diciembre para abril dejaba
+  // la visita una hora antes. Los esperados no dependen del dia en que corre.
+  const zonaOriginal = process.env.TZ;
+  test.beforeAll(() => { process.env.TZ = 'America/Santiago'; });
+  test.afterAll(() => { process.env.TZ = zonaOriginal; });
+
+  test('una fecha en horario de invierno (UTC-4)', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '10:00')).toBe('2027-04-10T14:00:00.000Z');
+  });
+  test('una fecha en horario de verano (UTC-3)', () => {
+    expect(armarBloqueHorario('15', '1', '2027', '10:00')).toBe('2027-01-15T13:00:00.000Z');
+  });
+  test('un dia que no existe no se convierte en otro', () => {
+    expect(armarBloqueHorario('31', '2', '2027', '10:00')).toBeUndefined();
+    expect(armarBloqueHorario('0', '5', '2027', '10:00')).toBeUndefined();
+  });
+  test('si falta un campo no hay fecha', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '')).toBeUndefined();
+  });
 });
