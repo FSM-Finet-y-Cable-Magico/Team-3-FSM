@@ -552,19 +552,28 @@ export class OrdenesService {
     const desdeAusente = ot.estado === 'PENDIENTE_CLIENTE_AUSENTE';
     const estadoNuevo = desdeAusente ? 'ASIGNADA' : ot.estado;
 
+    // La fecha leida, como rango de 1 ms: Postgres guarda microsegundos y JS lee
+    // milisegundos, asi que una igualdad exacta fallaria con una fecha escrita
+    // por otro sistema.
+    const fechaLeida = ot.fecha_programada
+      ? { gte: ot.fecha_programada, lt: new Date(ot.fecha_programada.getTime() + 1) }
+      : null;
+
     const avisos_anulados = await this.prisma.$transaction(async (tx) => {
-      // El estado leido va en el where: si otro jefe la cancelo o el tecnico la
-      // inicio entretanto, no se escribe nada (sin esto, una CANCELADA volvia a
-      // ASIGNADA con su puerto ya liberado).
+      // El estado y la fecha leidos van en el where: si otro jefe la cancelo, el
+      // tecnico la inicio u otro jefe la reagendo entretanto, no se escribe nada.
+      // Sin el estado, una CANCELADA volvia a ASIGNADA con su puerto liberado;
+      // sin la fecha, el historial del segundo decia "del" una fecha que ya no
+      // era la vigente (observacion de Eduardo en #166).
       const { count: tocadas } = await tx.orden_trabajo.updateMany({
-        where: { id_ot, estado: ot.estado },
+        where: { id_ot, estado: ot.estado, fecha_programada: fechaLeida },
         data: {
           fecha_programada: nueva,
           ...(desdeAusente && { estado: estadoNuevo, obs_cliente_ausente: null }),
         },
       });
       if (tocadas === 0) {
-        throw new ConflictException('La OT cambió de estado mientras se reagendaba. Recargue e intente de nuevo.');
+        throw new ConflictException('La OT cambió mientras se reagendaba. Recargue e intente de nuevo.');
       }
       await tx.historial_ot.create({
         data: {

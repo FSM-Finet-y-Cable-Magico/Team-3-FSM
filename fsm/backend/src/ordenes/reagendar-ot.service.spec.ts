@@ -89,9 +89,15 @@ describe('SC-228 · reagendar una OT', () => {
   it('ASIGNADA: cambia solo la fecha y deja el estado', async () => {
     await reagendar();
 
-    // El estado va en el where: si cambio entre la lectura y la escritura, no se toca.
+    // El estado y la fecha leidos van en el where: si cambiaron entre la
+    // lectura y la escritura, no se toca. La fecha va como rango de 1 ms porque
+    // Postgres guarda microsegundos y JS lee milisegundos.
     expect(otUpdate.mock.calls[0][0]).toEqual({
-      where: { id_ot: 1, estado: 'ASIGNADA' },
+      where: {
+        id_ot: 1,
+        estado: 'ASIGNADA',
+        fecha_programada: { gte: new Date('2026-12-17T13:00:00.000Z'), lt: new Date('2026-12-17T13:00:00.001Z') },
+      },
       data: { fecha_programada: new Date(NUEVA) },
     });
     expect((historialCreate.mock.calls[0][0] as any).data).toMatchObject({
@@ -133,6 +139,20 @@ describe('SC-228 · reagendar una OT', () => {
       /^Reagendada para el 19-12-2026 15:00 \(no tenía fecha\)/,
     );
     expect((otUpdate.mock.calls[0][0] as any).data).toEqual({ fecha_programada: new Date(NUEVA) });
+    // Sin fecha previa, la guarda exige que siga sin fecha.
+    expect((otUpdate.mock.calls[0][0] as any).where).toEqual({ id_ot: 1, estado: 'PENDIENTE', fecha_programada: null });
+  });
+
+  it('si otro jefe la reagendo entretanto (mismo estado): 409 y el historial no miente', async () => {
+    // Observacion de Eduardo en #166: dos jefes reagendan la misma OT ASIGNADA
+    // a la vez. El estado no cambia, asi que solo la fecha delata que el
+    // segundo leyo un valor viejo; sin la guarda, su historial decia
+    // "del 17-12 10:00" cuando lo que reemplazaba era la fecha del primero.
+    otUpdate.mockResolvedValueOnce({ count: 0 });
+
+    await expect(reagendar()).rejects.toThrow(ConflictException);
+    expect(historialCreate).not.toHaveBeenCalled();
+    expect(auditoriaCreate).not.toHaveBeenCalled();
   });
 
   it('deja la auditoria REAGENDAR_OT con fecha y motivo anterior/nuevo', async () => {
