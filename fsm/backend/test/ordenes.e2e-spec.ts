@@ -108,6 +108,8 @@ const prisma = {
   evidencia_foto: { createMany: jest.fn(async (_args: Prisma.evidencia_fotoCreateManyArgs) => ({ count: 1 })) },
   historial_ot: { create: jest.fn(async (_args: Prisma.historial_otCreateArgs) => ({})) },
   log_auditoria: { create: jest.fn(async (_args: Prisma.log_auditoriaCreateArgs) => ({})) },
+  // SC-228: reagendar anula los avisos de mantencion programados de la OT.
+  log_notificacion: { deleteMany: jest.fn(async (_args: Prisma.log_notificacionDeleteManyArgs) => ({ count: 0 })) },
   llamada_cortes: {
     create: jest.fn(async (_args: Prisma.llamada_cortesCreateArgs) => ({})),
     deleteMany: jest.fn(async (_args: Prisma.llamada_cortesDeleteManyArgs) => ({ count: 1 })),
@@ -459,6 +461,33 @@ describe('API real: autenticación, permisos, evidencias y consultas', () => {
       ordenes[2].estado = 'PENDIENTE_APROBACION';
       await aprobar(3, 'JEFE_TECNICO').expect(404);
       expect(ordenes[2].estado).toBe('PENDIENTE_APROBACION');
+    });
+  });
+  describe('Reagendar OT (SC-228)', () => {
+    const futura = () => new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const valido = () => ({ fecha_programada: futura(), motivo: 'CLIENTE_NO_PUEDE', comentario: 'Llamó' });
+    const reagendar = (id: number, rol: string, body: object) => request(app.getHttpServer())
+      .patch('/api/ordenes/' + id + '/reagendar').auth(token(rol), { type: 'bearer' }).send(body);
+
+    it('el tecnico no reagenda', async () => {
+      await reagendar(4, 'TECNICO', valido()).expect(403);
+    });
+    it.each(['ADMIN', 'JEFE_TECNICO'])('%s reagenda una OT PENDIENTE de su empresa', async (rol) => {
+      const res = await reagendar(4, rol, valido()).expect(200);
+      expect(res.body.avisos_anulados).toBe(0);
+    });
+    it('una OT de otra empresa es 404', async () => {
+      ordenes[2].estado = 'ASIGNADA';
+      await reagendar(3, 'JEFE_TECNICO', valido()).expect(404);
+    });
+    it('un motivo fuera del catalogo es 400', async () => {
+      await reagendar(4, 'JEFE_TECNICO', { ...valido(), motivo: 'LLUVIA' }).expect(400);
+    });
+    it('una fecha que no es fecha es 400', async () => {
+      await reagendar(4, 'JEFE_TECNICO', { ...valido(), fecha_programada: 'mañana' }).expect(400);
+    });
+    it('un comentario de mas de 500 caracteres es 400', async () => {
+      await reagendar(4, 'JEFE_TECNICO', { ...valido(), comentario: 'x'.repeat(501) }).expect(400);
     });
   });
   it('técnico inicia su OT y se rechazan transiciones inválidas', async () => {

@@ -24,6 +24,7 @@ import { AprobarCierreDto } from './dto/aprobar-cierre.dto.js';
 import { RechazarCierreDto } from './dto/rechazar-cierre.dto.js';
 import { ResolverRemotoDto } from './dto/resolver-remoto.dto.js';
 import { RegistrarLlamadaDto } from './dto/registrar-llamada.dto.js';
+import { ReagendarOtDto } from './dto/reagendar-ot.dto.js';
 import {
   ACCION_EQUIPO,
   ACCIONES_EQUIPO_RETIRO,
@@ -186,6 +187,17 @@ export class OrdenesController {
     @CurrentUser() user: UsuarioAutenticado,
   ) {
     return this.ordenesService.cambiarPrioridad(+id, dto, user.userId, user.id_empresa);
+  }
+
+  // SC-228: el jefe tecnico mueve la fecha de la visita.
+  @Roles('ADMIN', 'JEFE_TECNICO')
+  @Patch(':id/reagendar')
+  reagendarOT(
+    @Param('id') id: string,
+    @Body() dto: ReagendarOtDto,
+    @CurrentUser() user: UsuarioAutenticado,
+  ) {
+    return this.ordenesService.reagendarOT(+id, dto, user.userId, user.id_empresa);
   }
 
   @Roles('TECNICO')
