@@ -116,6 +116,8 @@
       </p>
       <!-- CU-23: el resumen de materiales tiene su propia pantalla. -->
       <a href="/admin/reportes/materiales" class="btn-texto text-sm mt-1">Resumen diario de materiales →</a>
+      <!-- SC-240: consumo del mes y promedios, para planificar la compra. -->
+      <a href="/admin/reportes/consumo-mensual" class="btn-texto text-sm mt-1 ml-4">Consumo mensual de materiales →</a>
     </div>
 
     {#if hayAlgo}

@@ -1282,6 +1282,30 @@ test('CU-23: el resumen diario muestra los materiales por tecnico y avisa lo que
   await expect.poll(() => fechas.at(-1)).toBe('2026-09-28');
 });
 
+// SC-240: consumo mensual de materiales, para planificar la compra.
+test('SC-240: el consumo mensual muestra total, promedio por instalacion y promedio de meses anteriores', async ({ page }) => {
+  await preparar(page);
+  const meses: (string | null)[] = [];
+  await page.route('http://127.0.0.1:3000/api/reportes/materiales/mensual*', route => {
+    meses.push(new URL(route.request().url()).searchParams.get('mes'));
+    return route.fulfill({ json: {
+      mes: '2026-12', total_ot: 3, instalaciones: 2, pendientes_aprobacion: 1, meses_promedio: 1,
+      materiales: [{ nombre: 'Cable drop', total_mes: 200, promedio_por_instalacion: 90, promedio_mensual: 60 }],
+      equipos: [{ nombre: 'ONT ZTE', total_mes: 3, promedio_por_instalacion: 1, promedio_mensual: null }],
+    } });
+  });
+  await login(page, 'admin'); await page.goto('/admin/reportes');
+  await page.getByRole('link', { name: 'Consumo mensual de materiales →' }).click();
+
+  await expect(page.getByRole('row', { name: /Cable drop/ })).toHaveText(/Cable drop\s*200\s*90\s*60/);
+  await expect(page.getByRole('row', { name: /ONT ZTE/ })).toHaveText(/ONT ZTE\s*3\s*1\s*—/);
+  await expect(page.getByText('Promedio mensual de 1 mes anterior con datos.').first()).toBeVisible();
+  await expect(page.getByText('Incluye 1 cierre que espera aprobación')).toBeVisible();
+
+  await page.getByLabel('Mes').fill('2026-11');
+  await expect.poll(() => meses.at(-1)).toBe('2026-11');
+});
+
 // CU-34: datos consolidados de las empresas.
 test('CU-34: el ADMIN compara las empresas en una sola pantalla', async ({ page }) => {
   await preparar(page);
