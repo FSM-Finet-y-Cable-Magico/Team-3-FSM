@@ -17,7 +17,7 @@ import { SinReagendarService } from './sin-reagendar.service.js';
  *  - CONFORME cierra el ciclo;
  *  - NO_CONFORME genera una OT de REPARACION con prioridad ALTA para el mismo
  *    cliente y reactiva el ticket original, si lo habia;
- *  - SIN_RESPUESTA agenda otro intento a las 2 horas; al tercero queda
+ *  - SIN_RESPUESTA cierra la llamada al primer intento: queda
  *    "Conformidad no confirmada por falta de contacto".
  */
 describe('llamada de cortesia (CU-31)', () => {
@@ -126,16 +126,21 @@ describe('llamada de cortesia (CU-31)', () => {
     });
   });
 
-  it('SIN_RESPUESTA agenda otro intento y al tercero queda sin contacto', async () => {
+  it('SIN_RESPUESTA queda sin contacto al primer intento, sin agendar otro', async () => {
     const r1 = await service.registrarLlamadaCortesia(40, { resultado: 'SIN_RESPUESTA' }, jefe);
-    expect(r1).toMatchObject({ resultado: 'SIN_RESPUESTA', intento: 1 });
-    expect(upsert.mock.calls[0][0].create).toMatchObject({ resultado: 'SIN_RESPUESTA', observaciones: 'Sin respuesta (intento 1 de 3)' });
+    expect(r1).toMatchObject({ resultado: 'SIN_CONTACTO', intento: 1 });
+    expect(upsert.mock.calls[0][0].create).toMatchObject({
+      resultado: 'SIN_CONTACTO',
+      observaciones: 'Conformidad no confirmada por falta de contacto.',
+    });
+  });
 
+  it('una llamada que quedo SIN_RESPUESTA con la regla anterior se cierra en su proximo intento', async () => {
     ot.llamada = { resultado: 'SIN_RESPUESTA' };
-    intentosPrevios = 2;
-    const r3 = await service.registrarLlamadaCortesia(40, { resultado: 'SIN_RESPUESTA' }, jefe);
-    expect(r3).toMatchObject({ resultado: 'SIN_CONTACTO', intento: 3 });
-    expect(upsert.mock.calls[1][0].update).toMatchObject({
+    intentosPrevios = 1;
+    const r2 = await service.registrarLlamadaCortesia(40, { resultado: 'SIN_RESPUESTA' }, jefe);
+    expect(r2).toMatchObject({ resultado: 'SIN_CONTACTO', intento: 2 });
+    expect(upsert.mock.calls[0][0].update).toMatchObject({
       resultado: 'SIN_CONTACTO',
       observaciones: 'Conformidad no confirmada por falta de contacto.',
     });

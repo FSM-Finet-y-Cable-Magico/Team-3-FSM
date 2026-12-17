@@ -1692,6 +1692,23 @@ test('CU-31: el panel lista a quien llamar y registra una llamada conforme', asy
   expect(registro.pedidos).toEqual([{ id: 40, cuerpo: { resultado: 'CONFORME' } }]);
 });
 
+test('CU-31: sin respuesta cierra la llamada al primer intento', async ({ page }) => {
+  await preparar(page);
+  const registro = await prepararLlamadas(page);
+  await page.route(/\/api\/ordenes\/40\/llamada-cortesia$/, route =>
+    route.fulfill({ status: 201, json: { id_ot: 40, resultado: 'SIN_CONTACTO', intento: 1, id_ot_reparacion: null } }));
+  await login(page, 'admin'); await page.goto('/admin/llamadas');
+
+  const fila = page.getByRole('row', { name: /Ana Soto/ });
+  await expect(fila).toContainText('Sin llamar');
+  await expect(page.getByRole('columnheader', { name: 'Llamada' })).toBeVisible();
+  await fila.getByRole('button', { name: 'Sin respuesta' }).click();
+
+  await expect(page.getByText('OT #40: sin respuesta. Conformidad no confirmada por falta de contacto.')).toBeVisible();
+  await expect(page.getByText(/de 3|tercer intento/)).toHaveCount(0);
+  expect(registro.pedidos).toEqual([]);
+});
+
 test('CU-31: no conforme pide el reclamo y enlaza la reparacion creada', async ({ page }) => {
   await preparar(page);
   const registro = await prepararLlamadas(page);
