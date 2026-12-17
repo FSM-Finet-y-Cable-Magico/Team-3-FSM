@@ -74,6 +74,13 @@ const prisma = {
       if (typeof data.estado === 'string') row.estado = data.estado;
       return row;
     }),
+    // SC-228: reagendar escribe con el estado leido en el where.
+    updateMany: jest.fn(async ({ where, data }: Prisma.orden_trabajoUpdateManyArgs) => {
+      const row = ordenes.find(o => o.id_ot === where?.id_ot && o.estado === where?.estado);
+      if (!row) return { count: 0 };
+      if (typeof data.estado === 'string') row.estado = data.estado;
+      return { count: 1 };
+    }),
     findMany: jest.fn(async (_args: Prisma.orden_trabajoFindManyArgs) => []),
     count: jest.fn(async () => 1),
   },

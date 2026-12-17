@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { OrdenesService } from './ordenes.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -21,7 +21,7 @@ describe('SC-228 · reagendar una OT', () => {
   const NUEVA = '2026-12-19T18:00:00.000Z';
   const ahora = new Date('2026-12-17T12:00:00Z');
   const otFindFirst = jest.fn(async (_a: unknown) => null as any);
-  const otUpdate = jest.fn(async (_a: unknown) => ({}) as any);
+  const otUpdate = jest.fn(async (_a: unknown) => ({ count: 1 }) as any);
   const historialCreate = jest.fn(async (_a: unknown) => ({}) as any);
   const auditoriaCreate = jest.fn(async (_a: unknown) => ({}) as any);
   const notifDeleteMany = jest.fn(async (_a: unknown) => ({ count: 1 }) as any);
@@ -54,13 +54,13 @@ describe('SC-228 · reagendar una OT', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     const tx = {
-      orden_trabajo: { update: otUpdate },
+      orden_trabajo: { updateMany: otUpdate },
       historial_ot: { create: historialCreate },
       log_auditoria: { create: auditoriaCreate },
       log_notificacion: { deleteMany: notifDeleteMany },
     };
     const prisma = {
-      orden_trabajo: { findFirst: otFindFirst, update: otUpdate },
+      orden_trabajo: { findFirst: otFindFirst },
       $transaction: jest.fn(async (fn: any) => fn(tx)),
     };
     const mod = await Test.createTestingModule({
@@ -89,7 +89,11 @@ describe('SC-228 · reagendar una OT', () => {
   it('ASIGNADA: cambia solo la fecha y deja el estado', async () => {
     await reagendar();
 
-    expect(otUpdate.mock.calls[0][0]).toEqual({ where: { id_ot: 1 }, data: { fecha_programada: new Date(NUEVA) } });
+    // El estado va en el where: si cambio entre la lectura y la escritura, no se toca.
+    expect(otUpdate.mock.calls[0][0]).toEqual({
+      where: { id_ot: 1, estado: 'ASIGNADA' },
+      data: { fecha_programada: new Date(NUEVA) },
+    });
     expect((historialCreate.mock.calls[0][0] as any).data).toMatchObject({
       id_ot: 1,
       id_usuario: 3,
@@ -154,6 +158,19 @@ describe('SC-228 · reagendar una OT', () => {
   it('avisa al dashboard despues del commit', async () => {
     await reagendar();
     expect(emitir).toHaveBeenCalledWith(1, { tipo: 'OT_ACTUALIZADA', id_ot: 1 });
+  });
+
+  it('si la OT cambio de estado entre la lectura y la escritura: 409 y nada mas se escribe', async () => {
+    // Otro jefe la cancelo, o el tecnico la inicio, mientras este reagendaba.
+    // Sin la guarda, reagendar revivia una OT CANCELADA a ASIGNADA.
+    otFindFirst.mockResolvedValue(otBase({ estado: 'PENDIENTE_CLIENTE_AUSENTE' }));
+    otUpdate.mockResolvedValueOnce({ count: 0 });
+
+    await expect(reagendar()).rejects.toThrow(ConflictException);
+    expect(historialCreate).not.toHaveBeenCalled();
+    expect(auditoriaCreate).not.toHaveBeenCalled();
+    expect(notifDeleteMany).not.toHaveBeenCalled();
+    expect(emitir).not.toHaveBeenCalled();
   });
 
   it('OT de otra empresa o inexistente: 404 y no escribe', async () => {

@@ -1,5 +1,5 @@
 import { normalizarPaginacion } from '../common/utils/paginacion.util.js';
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
 import { Prisma, type orden_trabajo } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ReparacionesRecurrentesService } from './reparaciones-recurrentes.service.js';
@@ -553,13 +553,19 @@ export class OrdenesService {
     const estadoNuevo = desdeAusente ? 'ASIGNADA' : ot.estado;
 
     const avisos_anulados = await this.prisma.$transaction(async (tx) => {
-      await tx.orden_trabajo.update({
-        where: { id_ot },
+      // El estado leido va en el where: si otro jefe la cancelo o el tecnico la
+      // inicio entretanto, no se escribe nada (sin esto, una CANCELADA volvia a
+      // ASIGNADA con su puerto ya liberado).
+      const { count: tocadas } = await tx.orden_trabajo.updateMany({
+        where: { id_ot, estado: ot.estado },
         data: {
           fecha_programada: nueva,
           ...(desdeAusente && { estado: estadoNuevo, obs_cliente_ausente: null }),
         },
       });
+      if (tocadas === 0) {
+        throw new ConflictException('La OT cambió de estado mientras se reagendaba. Recargue e intente de nuevo.');
+      }
       await tx.historial_ot.create({
         data: {
           id_ot,
