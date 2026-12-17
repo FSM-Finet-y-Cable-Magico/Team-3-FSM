@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { urlMiniaturaEvidencia } from '../src/lib/utils/cloudinary';
 import { urlSegura } from '../src/lib/utils/url';
+import { armarBloqueHorario } from '../src/lib/utils/bloque-horario';
 
 const imagen = readFileSync(new URL('../static/logo_finet.png', import.meta.url));
 const archivo = { name: 'evidencia.png', mimeType: 'image/png', buffer: imagen };
@@ -2120,5 +2121,28 @@ test.describe('SC-228: reagendar la fecha de una OT', () => {
 
     await expect(dialogo.getByText('No se puede reagendar una OT en estado EN_CURSO')).toBeVisible();
     await expect(dialogo.locator('#reagendar-comentario')).toHaveValue('Llamó');
+  });
+});
+
+test.describe('armarBloqueHorario: la hora elegida no se corre', () => {
+  // Chile cambia de hora en abril y septiembre. El desfase tiene que ser el de
+  // la fecha elegida, no el de hoy: reagendar en diciembre para abril dejaba
+  // la visita una hora antes. Los esperados no dependen del dia en que corre.
+  const zonaOriginal = process.env.TZ;
+  test.beforeAll(() => { process.env.TZ = 'America/Santiago'; });
+  test.afterAll(() => { process.env.TZ = zonaOriginal; });
+
+  test('una fecha en horario de invierno (UTC-4)', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '10:00')).toBe('2027-04-10T14:00:00.000Z');
+  });
+  test('una fecha en horario de verano (UTC-3)', () => {
+    expect(armarBloqueHorario('15', '1', '2027', '10:00')).toBe('2027-01-15T13:00:00.000Z');
+  });
+  test('un dia que no existe no se convierte en otro', () => {
+    expect(armarBloqueHorario('31', '2', '2027', '10:00')).toBeUndefined();
+    expect(armarBloqueHorario('0', '5', '2027', '10:00')).toBeUndefined();
+  });
+  test('si falta un campo no hay fecha', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '')).toBeUndefined();
   });
 });
