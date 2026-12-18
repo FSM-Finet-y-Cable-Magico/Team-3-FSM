@@ -497,6 +497,21 @@ describe('API real: autenticación, permisos, evidencias y consultas', () => {
       await reagendar(4, 'JEFE_TECNICO', { ...valido(), comentario: 'x'.repeat(501) }).expect(400);
     });
   });
+  describe('Consumo mensual de materiales (SC-240)', () => {
+    const consumo = (rol: string, mes?: string) => request(app.getHttpServer())
+      .get('/api/reportes/materiales/mensual' + (mes ? '?mes=' + mes : '')).auth(token(rol), { type: 'bearer' });
+
+    it('el tecnico no lo ve', async () => {
+      await consumo('TECNICO', '2026-12').expect(403);
+    });
+    it.each(['ADMIN', 'JEFE_TECNICO'])('%s lo ve', async (rol) => {
+      const res = await consumo(rol, '2026-12').expect(200);
+      expect(res.body).toMatchObject({ mes: '2026-12', total_ot: 0, materiales: [], equipos: [] });
+    });
+    it('un mes mal escrito es 400', async () => {
+      await consumo('JEFE_TECNICO', '2026-13').expect(400);
+    });
+  });
   it('técnico inicia su OT y se rechazan transiciones inválidas', async () => {
     ordenes[0].estado = 'ASIGNADA';
     await estado(1, 'TECNICO', 'EN_CURSO').expect(200);
