@@ -301,14 +301,16 @@ export class ReportesService {
         (e) => e.numero_serie,
       );
     const series = [...new Set(ots.flatMap(seriesDe))];
-    // El tipo de cada serie es de Inventario: se lee, no se escribe.
+    // El tipo de cada serie es de Inventario: se lee, no se escribe. Sin
+    // distinguir mayusculas, igual que `validarSeries` al cerrar: el cierre sube
+    // la serie a mayusculas y el inventario de G1 no promete guardarla asi.
     const tipos = series.length
       ? await this.prisma.unidad_equipo.findMany({
-          where: { numero_serie: { in: series } },
+          where: { numero_serie: { in: series, mode: 'insensitive' } },
           select: { numero_serie: true, tipo_equipo: { select: { nombre: true } } },
         })
       : [];
-    const tipoDe = new Map(tipos.map((t) => [t.numero_serie, t.tipo_equipo?.nombre ?? null]));
+    const tipoDe = new Map(tipos.map((t) => [t.numero_serie.toUpperCase(), t.tipo_equipo?.nombre ?? null]));
 
     return calcularConsumo(
       elegido,
@@ -319,8 +321,9 @@ export class ReportesService {
           tipo_ot: o.tipo_ot,
           estado: o.estado,
           materiales: o.materiales,
-          equipos: seriesDe(o).map((s) => tipoDe.get(s) ?? null),
+          equipos: seriesDe(o).map((s) => tipoDe.get(s.toUpperCase()) ?? null),
         })),
+      ahora,
     );
   }
 

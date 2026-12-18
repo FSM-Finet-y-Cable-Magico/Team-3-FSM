@@ -175,6 +175,8 @@ export interface FilaConsumo {
 export interface ConsumoMensual {
   /** YYYY-MM */
   mes: string;
+  /** Es el mes actual: el total es parcial. */
+  en_curso: boolean;
   total_ot: number;
   instalaciones: number;
   pendientes_aprobacion: number;

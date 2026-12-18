@@ -1289,7 +1289,7 @@ test('SC-240: el consumo mensual muestra total, promedio por instalacion y prome
   await page.route('http://127.0.0.1:3000/api/reportes/materiales/mensual*', route => {
     meses.push(new URL(route.request().url()).searchParams.get('mes'));
     return route.fulfill({ json: {
-      mes: '2026-12', total_ot: 3, instalaciones: 2, pendientes_aprobacion: 1, meses_promedio: 1,
+      mes: '2026-12', en_curso: true, total_ot: 3, instalaciones: 2, pendientes_aprobacion: 1, meses_promedio: 1,
       materiales: [{ nombre: 'Cable drop', total_mes: 200, promedio_por_instalacion: 90, promedio_mensual: 60 }],
       equipos: [{ nombre: 'ONT ZTE', total_mes: 3, promedio_por_instalacion: 1, promedio_mensual: null }],
     } });
@@ -1301,6 +1301,8 @@ test('SC-240: el consumo mensual muestra total, promedio por instalacion y prome
   await expect(page.getByRole('row', { name: /ONT ZTE/ })).toHaveText(/ONT ZTE\s*3\s*1\s*—/);
   await expect(page.getByText('Promedio mensual de 1 mes anterior con datos.').first()).toBeVisible();
   await expect(page.getByText('Incluye 1 cierre que espera aprobación')).toBeVisible();
+  // El total de un mes a medias no se compara de igual a igual con el promedio.
+  await expect(page.getByText('Mes en curso: el total llega hasta hoy.')).toBeVisible();
 
   await page.getByLabel('Mes').fill('2026-11');
   await expect.poll(() => meses.at(-1)).toBe('2026-11');

@@ -41,6 +41,11 @@ export interface FilaConsumo {
 export interface ConsumoMensual {
   /** YYYY-MM */
   mes: string;
+  /**
+   * El mes elegido es el actual: su total es parcial y no se compara de igual
+   * a igual con el promedio de meses completos.
+   */
+  en_curso: boolean;
   total_ot: number;
   instalaciones: number;
   pendientes_aprobacion: number;
@@ -107,7 +112,7 @@ interface Acumulado {
   anteriores: number;
 }
 
-export function calcularConsumo(mes: string, ots: OtConsumo[]): ConsumoMensual {
+export function calcularConsumo(mes: string, ots: OtConsumo[], ahora: Date = new Date()): ConsumoMensual {
   const { y, m } = validarMes(mes);
   const previos = new Set(mesesAnteriores(y, m, MESES_PROMEDIO));
 
@@ -159,6 +164,7 @@ export function calcularConsumo(mes: string, ots: OtConsumo[]): ConsumoMensual {
 
   return {
     mes,
+    en_curso: mes === mesActual(ahora),
     total_ot: delMes.length,
     instalaciones,
     pendientes_aprobacion: delMes.filter((o) => o.estado === 'PENDIENTE_APROBACION').length,

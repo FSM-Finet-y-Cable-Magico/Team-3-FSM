@@ -102,6 +102,11 @@
           </span>
         {/if}
       </p>
+      {#if consumo.en_curso}
+        <!-- Sin esto, medio mes al lado de un promedio de meses completos se lee
+             como una baja del consumo, y se compra de menos. -->
+        <p class="text-amber-700">Mes en curso: el total llega hasta hoy.</p>
+      {/if}
       <p class="text-slate-600">
         {#if consumo.meses_promedio > 0}
           Promedio mensual de {plural(consumo.meses_promedio, 'mes anterior', 'meses anteriores')} con datos.

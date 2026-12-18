@@ -58,11 +58,37 @@ describe('SC-240: ReportesService.consumoMensual', () => {
 
     const r = await service.consumoMensual(1, '2026-12');
 
-    expect(unidades.mock.calls[0][0].where).toEqual({ numero_serie: { in: ['ZTE1', 'X9'] } });
+    expect(unidades.mock.calls[0][0].where).toEqual({ numero_serie: { in: ['ZTE1', 'X9'], mode: 'insensitive' } });
     expect(r.equipos.map((e) => [e.nombre, e.total_mes])).toEqual([
       ['ONT ZTE', 1],
       ['Sin identificar', 1],
     ]);
+  });
+
+  it('encuentra la serie aunque el inventario la guarde en minusculas, como el cierre', async () => {
+    // El cierre sube la serie a mayusculas y valida contra el inventario sin
+    // distinguir mayusculas; el reporte tiene que encontrarla igual.
+    findMany.mockImplementation(async () => [
+      {
+        fecha_completada: new Date('2026-12-05T15:00:00Z'),
+        tipo_ot: 'INSTALACION',
+        estado: 'COMPLETADA',
+        materiales: [],
+        cierre_equipos: { instalados: [{ numero_serie: 'ZTE-A1B2' }] },
+      },
+    ]);
+    unidades.mockImplementation(async () => [{ numero_serie: 'zte-a1b2', tipo_equipo: { nombre: 'ONT ZTE' } }]);
+
+    const r = await service.consumoMensual(1, '2026-12');
+
+    expect(unidades.mock.calls[0][0].where).toEqual({ numero_serie: { in: ['ZTE-A1B2'], mode: 'insensitive' } });
+    expect(r.equipos.map((e) => e.nombre)).toEqual(['ONT ZTE']);
+  });
+
+  it('marca el mes en curso, que todavia no esta completo', async () => {
+    const ahora = new Date('2026-12-17T15:00:00Z');
+    expect((await service.consumoMensual(1, '2026-12', ahora)).en_curso).toBe(true);
+    expect((await service.consumoMensual(1, '2026-11', ahora)).en_curso).toBe(false);
   });
 
   it('sin equipos instalados no consulta el inventario', async () => {
