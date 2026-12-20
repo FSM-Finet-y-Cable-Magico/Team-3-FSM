@@ -261,7 +261,7 @@ describe('el ticket sigue a su OT', () => {
   const otUpdate = jest.fn(async (a: any) => Object.assign(fila, a.data));
   const tx = {
     orden_trabajo: { update: otUpdate },
-    historial_ot: { create: jest.fn(async () => ({})) },
+    historial_ot: { create: jest.fn(async (_a: any) => ({})) },
     log_auditoria: { create: auditar },
     ticket: { updateMany: ticketUpdateMany },
   };
@@ -316,6 +316,19 @@ describe('el ticket sigue a su OT', () => {
     expect(ticketUpdateMany).toHaveBeenCalledWith({
       where: { id_ticket: 7, estado: 'DERIVADO_OT' },
       data: { estado: 'ABIERTO' },
+    });
+  });
+
+  // sc-265: el motivo pisaba las observaciones con que se creo la OT.
+  it('cancelar conserva las observaciones de la OT y deja el motivo en el historial', async () => {
+    fila.estado = 'ASIGNADA';
+    fila.observaciones = 'Llevar escalera, el poste esta en el patio';
+    await service.actualizarEstado(500, { estado: 'CANCELADA', obs_cancelacion: 'El cliente ya no la necesita' }, jefe);
+
+    expect(otUpdate.mock.calls[0][0].data).not.toHaveProperty('observaciones');
+    expect(fila.observaciones).toBe('Llevar escalera, el poste esta en el patio');
+    expect(tx.historial_ot.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ estado_nuevo: 'CANCELADA', observaciones: 'El cliente ya no la necesita' }),
     });
   });
 

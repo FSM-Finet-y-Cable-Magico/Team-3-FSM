@@ -366,6 +366,20 @@
     ...(cierre?.faltantes ?? []).map((e) => ({ ...e, grupo: 'No recuperado' })),
   ] as (ordenesApi.EquipoCierre & { grupo: string })[]);
   const hayCierreTecnico = $derived(!!cierre?.comentario || !!cierre?.reparacion || equiposCierre.length > 0);
+
+  // sc-265: el motivo de la cancelacion vive en el historial; `observaciones`
+  // conserva lo anotado al crear la OT. El historial viene del mas nuevo al mas
+  // viejo, asi que el primero que entra a CANCELADA es la cancelacion vigente.
+  const motivoCancelacion = $derived(
+    ot?.estado === 'CANCELADA'
+      ? (ot.historial?.find((h) => h.estado_nuevo === 'CANCELADA')?.observaciones ?? null)
+      : null,
+  );
+  // Las OT canceladas antes del arreglo tienen el motivo copiado encima de las
+  // observaciones: no se muestra dos veces.
+  const observacionesOT = $derived(
+    ot?.observaciones && ot.observaciones !== motivoCancelacion ? ot.observaciones : null,
+  );
 </script>
 
 {#if loading}
@@ -458,12 +472,12 @@
             <p class="text-gray-700">Completada: {formatFecha(ot.fecha_completada)}</p>
           {/if}
         </div>
-        {#if ot.observaciones}
+        {#if observacionesOT}
           <div class="sm:col-span-2">
             <p class="text-gray-500 text-xs font-medium uppercase mb-0.5">Observaciones</p>
             <!-- whitespace-pre-line: las OT del monitoreo vienen formateadas
                  con saltos de linea y sin esto quedan como un parrafo ilegible -->
-            <p class="text-gray-700 whitespace-pre-line">{#each tramos(ot.observaciones) as t}{#if t.url}<a
+            <p class="text-gray-700 whitespace-pre-line">{#each tramos(observacionesOT) as t}{#if t.url}<a
                   href={t.valor} target="_blank" rel="noopener"
                   class="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer
                          transition-colors duration-200">{t.valor}</a>{:else}{t.valor}{/if}{/each}</p>
@@ -478,10 +492,10 @@
             {/if}
           </div>
         {/if}
-        {#if ot.estado === 'CANCELADA' && ot.observaciones}
+        {#if motivoCancelacion}
           <div class="sm:col-span-2">
             <p class="text-gray-500 text-xs font-medium uppercase mb-0.5">Motivo de cancelación</p>
-            <p class="text-red-700">{ot.observaciones}</p>
+            <p class="text-red-700 whitespace-pre-line">{motivoCancelacion}</p>
           </div>
         {/if}
       </div>

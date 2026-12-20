@@ -327,6 +327,17 @@
 
 <svelte:window onkeydown={alTeclado} />
 
+<!-- sc-265: lo que se escribio en "¿Qué se encontró?" al revisar la alerta.
+     Se guardaba y no se mostraba en ninguna parte. -->
+{#snippet resolucion(a: Alerta)}
+  {#if a.resuelta && a.observacion_resolucion}
+    <p class="mt-1 text-xs text-gray-600 whitespace-pre-line">
+      <span class="font-medium text-gray-700">Revisada{a.resuelta_en ? ` ${hace(a.resuelta_en)}` : ''}:</span>
+      {a.observacion_resolucion}
+    </p>
+  {/if}
+{/snippet}
+
 <div class="space-y-5">
   <!-- Cabecera -->
   <div class="flex items-start justify-between gap-4 flex-wrap">
@@ -451,6 +462,7 @@
                       <span class="text-xs text-gray-400">{hace(a.creada_en)}</span>
                     </div>
                     <p class="mt-2 font-semibold text-gray-900">{a.mensaje}</p>
+                    {@render resolucion(a)}
 
                     <div class="mt-2 flex items-center gap-3 flex-wrap text-sm">
                       {#if mapa(a)}
@@ -656,6 +668,7 @@
                       <span class="font-medium text-gray-900">{TIPOS[a.tipo]?.etiqueta ?? a.tipo}</span>
                     </span>
                     <p class="text-xs text-gray-500 mt-0.5">{a.mensaje}</p>
+                    {@render resolucion(a)}
                   </td>
 
                   <!-- El dato que más se usa: sin truncar, con expansión si es largo -->

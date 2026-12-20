@@ -272,6 +272,16 @@
                 </a>
               {/if}
 
+              <!-- sc-265: lo que se anoto al crear la OT (indicaciones del jefe,
+                   del ticket, el reclamo de la llamada de cortesia o los
+                   afectados del monitoreo). Es para el tecnico y no lo veia. -->
+              {#if ot.observaciones}
+                <div class="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                  <p class="text-xs font-medium uppercase text-slate-500">Observaciones</p>
+                  <p class="text-sm text-slate-700 whitespace-pre-line break-words">{ot.observaciones}</p>
+                </div>
+              {/if}
+
               <!-- MOD RF-04: si el jefe tecnico rechazo el cierre, el motivo. -->
               {#if ot.estado === 'EN_CURSO' && ot.historial?.[0]?.observaciones}
                 <p class="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
