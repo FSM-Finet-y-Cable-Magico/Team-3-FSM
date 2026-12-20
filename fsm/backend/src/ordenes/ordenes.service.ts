@@ -835,7 +835,9 @@ export class OrdenesService {
         where: { id_ot },
         data: {
           estado: dto.estado,
-          ...(dto.estado === 'CANCELADA' && { observaciones: dto.obs_cancelacion }),
+          // El motivo de la cancelacion va solo al historial (abajo). Antes
+          // se escribia tambien en `observaciones` y borraba lo que se habia
+          // anotado al crear la OT (sc-265). El detalle lo lee del historial.
           ...(dto.estado === 'PENDIENTE_CLIENTE_AUSENTE' && {
             obs_cliente_ausente: dto.obs_cliente_ausente,
           }),

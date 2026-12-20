@@ -267,7 +267,9 @@ export class BajasService {
     await this.prisma.$transaction(async (tx) => {
       await tx.orden_trabajo.update({
         where: { id_ot },
-        data: { estado: 'CANCELADA', observaciones: dto.motivo },
+        // El motivo queda en el historial: `observaciones` conserva lo que
+        // mando el grupo al pedir el retiro (sc-265).
+        data: { estado: 'CANCELADA' },
       });
       // El puerto NAP NO se toca: el cliente sigue con servicio y su puerto
       // tiene que seguir OCUPADO. Es el mismo criterio que `cambiarEstado`.
