@@ -159,8 +159,8 @@
 
   {#if isLoading && !indicadores}
     <!-- Skeleton loaders -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      {#each [1, 2, 3, 4] as _}
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+      {#each [1, 2, 3, 4, 5] as _}
         <div class="bg-white rounded-xl border p-6 animate-pulse">
           <div class="h-4 bg-gray-200 rounded w-2/3 mb-3"></div>
           <div class="h-8 bg-gray-200 rounded w-1/3 mb-2"></div>
@@ -177,8 +177,10 @@
       {/each}
     </div>
   {:else if indicadores}
-    <!-- Fila 1: 4 cards de OT y la de tickets (SC-242) -->
-    <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+    <!-- Fila 1: 4 cards de OT y la de tickets (SC-242). Cinco columnas solo
+         desde xl: con la barra lateral, en un notebook de 1024-1280 px los
+         titulos no caben y se parten en dos lineas. -->
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
       <StatCard
         titulo="OT Pendientes"
         valor={indicadores.ot_por_estado.PENDIENTE}

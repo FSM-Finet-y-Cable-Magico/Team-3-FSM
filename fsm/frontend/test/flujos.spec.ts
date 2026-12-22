@@ -1449,6 +1449,19 @@ test('SC-242: la tarjeta de tickets abiertos dice cuantos tienen el SLA vencido 
   await expect.poll(() => estados.at(-1)).toBe('ABIERTO,EN_PROGRESO');
 });
 
+test('SC-242: en un notebook de 1100 px los titulos de la primera fila caben en una linea', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await preparar(page);
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 7, sla_vencido: 2 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  for (const titulo of ['OT Pendientes', 'Tickets Abiertos']) {
+    const caja = await page.getByText(titulo, { exact: true }).boundingBox();
+    // text-sm: una linea mide unos 20 px; dos lineas, 40.
+    expect(caja!.height, titulo).toBeLessThan(30);
+  }
+});
+
 test('SC-242: sin tickets vencidos la tarjeta dice que el SLA esta al dia', async ({ page }) => {
   await preparar(page);
   await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 3, sla_vencido: 0 }) }));
