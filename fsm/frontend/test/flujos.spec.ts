@@ -1419,6 +1419,72 @@ test('CU-29: el ticket nuevo se abre buscando al cliente por nombre', async ({ p
   expect(registro.creados).toEqual([{ rut_cliente: '12345678-5', id_categoria: 1, origen: 'TELEFONO' }]);
 });
 
+// SC-242: tickets abiertos en el dashboard, con enlace al panel filtrado.
+const indicadoresDashboard = (tickets_abiertos: { total: number; sla_vencido: number }) => ({
+  ot_por_estado: { PENDIENTE: 0, PENDIENTE_CLIENTE_AUSENTE: 0, ASIGNADA: 0, EN_CURSO: 0, PENDIENTE_APROBACION: 0, COMPLETADA: 0, CANCELADA: 0 },
+  ot_criticas_activas: 0, ot_rechazadas_hoy: 0, clientes_reparacion_recurrente: 0, tecnicos: [], ultimas_completadas: [],
+  total_clientes_activos: 0, resueltas_remotamente_hoy: 0, ot_sin_reagendar_30_dias: 0, ot_completadas_hoy: 0,
+  tiempo_promedio_cierre: null, fecha_actualizacion: '2026-12-21T15:00:00Z', tickets_abiertos,
+});
+
+test('SC-242: la tarjeta de tickets abiertos dice cuantos tienen el SLA vencido y lleva al panel filtrado', async ({ page }) => {
+  await preparar(page);
+  await prepararTickets(page);
+  const estados: (string | null)[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/tickets') estados.push(url.searchParams.get('estado'));
+  });
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 7, sla_vencido: 2 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  const tarjeta = page.getByRole('link', { name: /Tickets Abiertos/ });
+  await expect(tarjeta).toContainText('7');
+  await expect(tarjeta).toContainText('2 con SLA vencido');
+
+  await tarjeta.click();
+  await expect(page).toHaveURL(/\/admin\/tickets\?estado=ABIERTO,EN_PROGRESO$/);
+  await expect(page.getByLabel('Estado')).toHaveValue('ABIERTO,EN_PROGRESO');
+  await expect(page.getByLabel('Estado').locator('option:checked')).toHaveText('Abiertos y en progreso');
+  await expect.poll(() => estados.at(-1)).toBe('ABIERTO,EN_PROGRESO');
+});
+
+test('SC-242: en un notebook de 1100 px los titulos de la primera fila caben en una linea', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await preparar(page);
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 7, sla_vencido: 2 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  for (const titulo of ['OT Pendientes', 'Tickets Abiertos']) {
+    const caja = await page.getByText(titulo, { exact: true }).boundingBox();
+    // text-sm: una linea mide unos 20 px; dos lineas, 40.
+    expect(caja!.height, titulo).toBeLessThan(30);
+  }
+});
+
+test('SC-242: sin tickets vencidos la tarjeta dice que el SLA esta al dia', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 3, sla_vencido: 0 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  await expect(page.getByRole('link', { name: /Tickets Abiertos/ })).toContainText('SLA al día');
+});
+
+test('SC-242: un estado desconocido en el enlace deja el panel en Todos', async ({ page }) => {
+  await preparar(page);
+  await prepararTickets(page);
+  const estados: (string | null)[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/tickets') estados.push(url.searchParams.get('estado'));
+  });
+  await login(page, 'admin'); await page.goto('/admin/tickets?estado=FOO');
+
+  await expect(page.getByRole('cell', { name: 'TK-VENCIDO' })).toBeVisible();
+  await expect(page.getByLabel('Estado')).toHaveValue('');
+  expect(estados).toEqual([null]);
+});
+
 test('CU-30/32: desde el detalle se toma, se reclasifica y se resuelve un ticket', async ({ page }) => {
   await preparar(page);
   const registro = await prepararTickets(page);

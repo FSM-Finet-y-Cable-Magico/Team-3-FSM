@@ -2,6 +2,8 @@ import { describe, expect, it } from '@jest/globals';
 import {
   estadoCanonicoTicket,
   filtroEstadoTicket,
+  filtroEstadosTicket,
+  slaVencido,
 } from './tickets.constants.js';
 
 /**
@@ -161,5 +163,37 @@ describe('filtroEstadoTicket', () => {
     expect(cumple(filtroEstadoTicket('escalado'), filas.escaladoLibre)).toBe(
       true,
     );
+  });
+});
+
+/**
+ * SC-242: la tarjeta del dashboard lleva al panel filtrado por ABIERTO y
+ * EN_PROGRESO a la vez. Cada estado conserva su traduccion del vocabulario
+ * del portal.
+ */
+describe('filtroEstadosTicket', () => {
+  it('un solo estado es el mismo filtro de siempre', () => {
+    expect(filtroEstadosTicket('ABIERTO')).toEqual(filtroEstadoTicket('ABIERTO'));
+  });
+
+  it('varios estados separados por coma se combinan con OR, sin importar espacios ni caja', () => {
+    expect(filtroEstadosTicket('abierto, en_progreso')).toEqual({
+      OR: [filtroEstadoTicket('ABIERTO'), filtroEstadoTicket('EN_PROGRESO')],
+    });
+  });
+});
+
+describe('slaVencido', () => {
+  const t0 = new Date('2026-12-21T12:00:00Z');
+  const mas = (ms: number) => new Date(t0.getTime() + ms);
+  const HORA = 3_600_000;
+
+  it('vence recien pasado fecha_creacion + sla_horas', () => {
+    expect(slaVencido(t0, 4, mas(4 * HORA))).toBe(false);
+    expect(slaVencido(t0, 4, mas(4 * HORA + 1))).toBe(true);
+  });
+
+  it('una categoria sin SLA nunca vence', () => {
+    expect(slaVencido(t0, null, mas(1000 * HORA))).toBe(false);
   });
 });

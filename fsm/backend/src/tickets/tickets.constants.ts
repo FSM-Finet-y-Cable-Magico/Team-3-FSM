@@ -122,6 +122,42 @@ export function filtroEstadoTicket(estado: string) {
   }
 }
 
+/**
+ * SC-242: los que esperan algo del jefe tecnico. DERIVADO_OT queda fuera a
+ * proposito: ese ticket ya figura en el dashboard como OT.
+ */
+export const ESTADOS_TICKET_PENDIENTES: EstadoTicket[] = [ESTADO_TICKET.ABIERTO, ESTADO_TICKET.EN_PROGRESO];
+
+/**
+ * `filtroEstadoTicket` para uno o varios estados separados por coma
+ * ("ABIERTO,EN_PROGRESO"), combinados con OR. Cada estado conserva su
+ * traduccion del vocabulario del portal.
+ */
+export function filtroEstadosTicket(estados: string) {
+  const lista = estados
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+  if (lista.length <= 1) return filtroEstadoTicket(lista[0] ?? estados);
+  return { OR: lista.map((e) => filtroEstadoTicket(e)) };
+}
+
+const HORA_MS = 3_600_000;
+
+/** El SLA no se guarda: vence en `fecha_creacion + sla_horas`. Sin SLA, nunca. */
+export function venceTicket(fecha_creacion: Date, sla_horas: number | null): Date | null {
+  return sla_horas == null ? null : new Date(fecha_creacion.getTime() + sla_horas * HORA_MS);
+}
+
+/**
+ * CU-30, excepcion 1. Es la regla que pinta de rojo la fila del panel y la que
+ * cuenta el dashboard (SC-242): una sola, para que no discrepen.
+ */
+export function slaVencido(fecha_creacion: Date, sla_horas: number | null, ahora: Date): boolean {
+  const vence = venceTicket(fecha_creacion, sla_horas);
+  return vence !== null && ahora > vence;
+}
+
 /** Mismos valores y mismo orden que la prioridad de las OT. */
 export const PRIORIDAD_TICKET = {
   CRITICA: 'CRITICA',
