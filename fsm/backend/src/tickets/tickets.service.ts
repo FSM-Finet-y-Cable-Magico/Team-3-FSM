@@ -10,9 +10,11 @@ import {
   ESTADOS_TICKET_ABIERTOS,
   TRANSICIONES_TICKET,
   estadoCanonicoTicket,
-  filtroEstadoTicket,
+  filtroEstadosTicket,
   generarCodigoSeguimiento,
   prioridadPorSla,
+  slaVencido,
+  venceTicket,
   type EstadoTicket,
   type OrigenTicket,
 } from './tickets.constants.js';
@@ -146,7 +148,9 @@ export class TicketsService {
     // forma de fallar. En la base propia los arreglo la migracion
     // `normalizar_tickets_legado`; en la global G2 los sigue escribiendo, asi
     // que el filtro aplica la misma regla (ver filtroEstadoTicket).
-    if (filtros.estado) Object.assign(where, filtroEstadoTicket(filtros.estado));
+    // SC-242: puede venir mas de un estado ("ABIERTO,EN_PROGRESO"), desde la
+    // tarjeta del dashboard.
+    if (filtros.estado) Object.assign(where, filtroEstadosTicket(filtros.estado));
     if (filtros.prioridad) where.prioridad = { equals: filtros.prioridad, mode: 'insensitive' };
 
     const [filas, total] = await Promise.all([
@@ -385,7 +389,7 @@ export class TicketsService {
   /** Suma lo que la Vista necesita para el panel: SLA, vencimiento y antiguedad. */
   private aVista(t: TicketConRelaciones, ahora: Date) {
     const sla_horas = t.categoria?.sla_horas ?? null;
-    const vence = sla_horas == null ? null : new Date(t.fecha_creacion.getTime() + sla_horas * HORA_MS);
+    const vence = venceTicket(t.fecha_creacion, sla_horas);
     const estado = estadoDe(t);
     const abierto = estado !== null && ESTADOS_TICKET_ABIERTOS.includes(estado);
     return {
@@ -395,7 +399,7 @@ export class TicketsService {
       sla_horas,
       vence_en: vence?.toISOString() ?? null,
       // CU-30, excepcion 1: SLA vencido sin accion → marcado en rojo.
-      sla_vencido: abierto && vence !== null && ahora > vence,
+      sla_vencido: abierto && slaVencido(t.fecha_creacion, sla_horas, ahora),
       horas_transcurridas: Math.floor((ahora.getTime() - t.fecha_creacion.getTime()) / HORA_MS),
     };
   }
