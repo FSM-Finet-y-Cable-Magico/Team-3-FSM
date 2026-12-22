@@ -1,5 +1,5 @@
 import { normalizarPaginacion } from '../common/utils/paginacion.util.js';
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
 import { Prisma, type orden_trabajo } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ReparacionesRecurrentesService } from './reparaciones-recurrentes.service.js';
@@ -32,6 +32,17 @@ import { AprobarCierreDto } from './dto/aprobar-cierre.dto.js';
 import { RechazarCierreDto } from './dto/rechazar-cierre.dto.js';
 import { ResolverRemotoDto } from './dto/resolver-remoto.dto.js';
 import { RegistrarLlamadaDto } from './dto/registrar-llamada.dto.js';
+import { ReagendarOtDto } from './dto/reagendar-ot.dto.js';
+import { ACCION_REAGENDAR, ESTADOS_REAGENDABLES, observacionReagendamiento } from './reagendar-ot.js';
+import { ESTADO_PROGRAMADO } from '../notificaciones/avisos-mantencion.service.js';
+import {
+  aOrdenHistorial,
+  ESTADOS_HISTORIAL_CLIENTE,
+  ESTADOS_CON_ACCESO,
+  LIMITE_HISTORIAL_CLIENTE,
+  SELECT_HISTORIAL_CLIENTE,
+  type OrdenHistorial,
+} from './historial-cliente-tecnico.js';
 
 /**
  * CU-31: resultados de la llamada de cortesia. Entran en
@@ -44,7 +55,11 @@ const RESULTADO_LLAMADA = {
   SIN_RESPUESTA: 'SIN_RESPUESTA',
   SIN_CONTACTO: 'SIN_CONTACTO',
 } as const;
-const MAX_INTENTOS_LLAMADA = 3;
+// Un solo intento (decidido el 17-12-2026). Si no contesta, la llamada se
+// cierra como SIN_CONTACTO en vez de agendar otra a las 2 horas. Las que
+// quedaron SIN_RESPUESTA con la regla anterior (3 intentos) se cierran en su
+// proximo intento.
+const MAX_INTENTOS_LLAMADA = 1;
 const HORAS_ENTRE_INTENTOS = 2;
 import { ESTADO_TICKET } from '../tickets/tickets.constants.js';
 import { ESTADO_PUERTO } from '../planta-externa/dto/editar-topologia.dto.js';
@@ -61,6 +76,7 @@ import type { UsuarioAutenticado } from '../common/types/usuario-autenticado.js'
 import { DashboardGateway } from '../dashboard/dashboard.gateway.js';
 import { tecnicoAsignable } from '../auth/acceso-terreno.js';
 import { conDireccionResuelta } from './direccion-ot.js';
+import { ESTADOS_OT_ACTIVAS } from './ot-activas.js';
 
 /**
  * MOD RF-04: el cierre del tecnico deja la OT esperando que el jefe tecnico o
@@ -320,6 +336,8 @@ export class OrdenesService {
       tipo_ot?: string;
       prioridad?: string;
       id_tecnico?: number;
+      /** SC-255: solo los estados de ESTADOS_OT_ACTIVAS. */
+      activas?: boolean;
       fecha_desde?: string;
       fecha_hasta?: string;
       // Rango del dia de operacion, ya resuelto a instantes por el controlador
@@ -351,6 +369,7 @@ export class OrdenesService {
     } else if (filtros.estado) {
       condiciones.push(Prisma.sql`estado = ${filtros.estado}`);
     }
+    if (filtros.activas) condiciones.push(Prisma.sql`estado IN (${Prisma.join([...ESTADOS_OT_ACTIVAS])})`);
     if (filtros.tipo_ot) condiciones.push(Prisma.sql`tipo_ot = ${filtros.tipo_ot}`);
     if (filtros.prioridad) condiciones.push(Prisma.sql`prioridad = ${filtros.prioridad}`);
     if (filtros.id_tecnico) condiciones.push(Prisma.sql`id_tecnico = ${filtros.id_tecnico}`);
@@ -509,6 +528,103 @@ export class OrdenesService {
     });
 
     return this.prisma.orden_trabajo.findFirst({ where: { id_ot } });
+  }
+
+  /**
+   * SC-228: el jefe tecnico mueve la fecha de la visita (el tecnico no alcanza,
+   * el cliente avisa que no estara, o no estaba). Sin migracion: el registro
+   * legible va al historial y el estructurado a la auditoria.
+   *
+   * Desde cliente ausente la OT vuelve a ASIGNADA con el mismo tecnico, como
+   * "Reintentar visita", pero con una fecha que no esta vencida.
+   *
+   * Los avisos de mantencion PROGRAMADO se anulan: su hora de envio y su texto
+   * se calcularon con la fecha vieja.
+   */
+  async reagendarOT(
+    id_ot: number,
+    dto: ReagendarOtDto,
+    userId: number,
+    id_empresa: number,
+    ahora = new Date(),
+  ) {
+    const ot = await this.prisma.orden_trabajo.findFirst({ where: { id_ot, id_empresa } });
+    if (!ot) throw new NotFoundException('OT no encontrada');
+    if (!ESTADOS_REAGENDABLES.includes(ot.estado)) {
+      throw new BadRequestException(`No se puede reagendar una OT en estado ${ot.estado}`);
+    }
+    const comentario = dto.comentario?.trim() || null;
+    if (dto.motivo === 'OTRO' && !comentario) {
+      throw new BadRequestException('Indique el motivo en el comentario');
+    }
+    const nueva = new Date(dto.fecha_programada);
+    if (nueva.getTime() <= ahora.getTime()) {
+      throw new BadRequestException('La nueva fecha debe ser futura');
+    }
+    if (ot.fecha_programada && ot.fecha_programada.getTime() === nueva.getTime()) {
+      throw new BadRequestException('La nueva fecha es igual a la actual');
+    }
+
+    const desdeAusente = ot.estado === 'PENDIENTE_CLIENTE_AUSENTE';
+    const estadoNuevo = desdeAusente ? 'ASIGNADA' : ot.estado;
+
+    // La fecha leida, como rango de 1 ms: Postgres guarda microsegundos y JS lee
+    // milisegundos, asi que una igualdad exacta fallaria con una fecha escrita
+    // por otro sistema.
+    const fechaLeida = ot.fecha_programada
+      ? { gte: ot.fecha_programada, lt: new Date(ot.fecha_programada.getTime() + 1) }
+      : null;
+
+    const avisos_anulados = await this.prisma.$transaction(async (tx) => {
+      // El estado y la fecha leidos van en el where: si otro jefe la cancelo, el
+      // tecnico la inicio u otro jefe la reagendo entretanto, no se escribe nada.
+      // Sin el estado, una CANCELADA volvia a ASIGNADA con su puerto liberado;
+      // sin la fecha, el historial del segundo decia "del" una fecha que ya no
+      // era la vigente (observacion de Eduardo en #166).
+      const { count: tocadas } = await tx.orden_trabajo.updateMany({
+        where: { id_ot, estado: ot.estado, fecha_programada: fechaLeida },
+        data: {
+          fecha_programada: nueva,
+          ...(desdeAusente && { estado: estadoNuevo, obs_cliente_ausente: null }),
+        },
+      });
+      if (tocadas === 0) {
+        throw new ConflictException('La OT cambió mientras se reagendaba. Recargue e intente de nuevo.');
+      }
+      await tx.historial_ot.create({
+        data: {
+          id_ot,
+          id_usuario: userId,
+          estado_anterior: ot.estado,
+          estado_nuevo: estadoNuevo,
+          observaciones: observacionReagendamiento(ot.fecha_programada, nueva, dto.motivo, comentario),
+          fecha_hora: new Date(),
+        },
+      });
+      await tx.log_auditoria.create({
+        data: {
+          id_usuario: userId,
+          accion: ACCION_REAGENDAR,
+          entidad_afectada: 'orden_trabajo',
+          id_entidad_afectada: id_ot,
+          valor_anterior: { fecha_programada: ot.fecha_programada?.toISOString() ?? null, estado: ot.estado },
+          valor_nuevo: {
+            fecha_programada: nueva.toISOString(),
+            estado: estadoNuevo,
+            motivo: dto.motivo,
+            comentario,
+          },
+          fecha_hora: new Date(),
+        },
+      });
+      const { count } = await tx.log_notificacion.deleteMany({
+        where: { id_ot, estado_envio: ESTADO_PROGRAMADO },
+      });
+      return count;
+    });
+
+    this.dashboardGateway.emitirActualizacion(id_empresa, { tipo: 'OT_ACTUALIZADA', id_ot });
+    return { ...(await this.obtenerDetalle(id_ot, id_empresa)), avisos_anulados };
   }
 
   private asegurarAcceso<T extends Pick<orden_trabajo, 'id_tecnico'>>(
@@ -725,7 +841,9 @@ export class OrdenesService {
         where: { id_ot },
         data: {
           estado: dto.estado,
-          ...(dto.estado === 'CANCELADA' && { observaciones: dto.obs_cancelacion }),
+          // El motivo de la cancelacion va solo al historial (abajo). Antes
+          // se escribia tambien en `observaciones` y borraba lo que se habia
+          // anotado al crear la OT (sc-265). El detalle lo lee del historial.
           ...(dto.estado === 'PENDIENTE_CLIENTE_AUSENTE' && {
             obs_cliente_ausente: dto.obs_cliente_ausente,
           }),
@@ -1188,7 +1306,7 @@ export class OrdenesService {
    *  - NO_CONFORME: nueva OT de REPARACION, prioridad ALTA, para el mismo
    *    cliente y direccion, con el reclamo en las observaciones. Si la OT
    *    venia de un ticket, el ticket se reactiva y pasa a la OT nueva.
-   *  - SIN_RESPUESTA: otro intento a las 2 horas; al tercero queda
+   *  - SIN_RESPUESTA: con un solo intento (MAX_INTENTOS_LLAMADA) queda
    *    SIN_CONTACTO, "Conformidad no confirmada por falta de contacto".
    */
   async registrarLlamadaCortesia(id_ot: number, dto: RegistrarLlamadaDto, user: UsuarioAutenticado) {
@@ -1442,6 +1560,37 @@ export class OrdenesService {
     } catch (e) {
       this.logger.error(`fan-out del cierre ${id_ot}: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * SC-260: las ordenes anteriores del cliente, para el tecnico en terreno.
+   * Solo si tiene con ese cliente una OT suya que todavia no termina; si no, ni
+   * se lee el historial. Un cliente de otra empresa da el mismo 403, para no
+   * revelar que existe.
+   */
+  async historialClienteTecnico(id_cliente: number, user: UsuarioAutenticado): Promise<OrdenHistorial[]> {
+    const enCurso = await this.prisma.orden_trabajo.count({
+      where: {
+        id_cliente,
+        id_empresa: user.id_empresa,
+        id_tecnico: user.userId,
+        estado: { in: ESTADOS_CON_ACCESO },
+      },
+    });
+    if (enCurso === 0) {
+      throw new ForbiddenException('Solo puede ver el historial de clientes con una OT suya en curso');
+    }
+
+    const ots = await this.prisma.orden_trabajo.findMany({
+      where: { id_cliente, id_empresa: user.id_empresa, estado: { in: ESTADOS_HISTORIAL_CLIENTE } },
+      orderBy: [{ fecha_completada: 'desc' }, { id_ot: 'desc' }],
+      take: LIMITE_HISTORIAL_CLIENTE,
+      select: {
+        ...SELECT_HISTORIAL_CLIENTE,
+        fotos: { ...SELECT_HISTORIAL_CLIENTE.fotos, take: MAX_EVIDENCIAS_DETALLE },
+      },
+    });
+    return ots.map(aOrdenHistorial);
   }
 
   async historialFallas(id_cliente: number, id_empresa: number) {

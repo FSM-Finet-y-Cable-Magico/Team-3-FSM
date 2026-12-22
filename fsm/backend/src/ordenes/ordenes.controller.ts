@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
   Patch,
   Body,
   Param,
+  ParseIntPipe,
   Query,
   UseFilters,
   UseInterceptors,
@@ -24,6 +26,7 @@ import { AprobarCierreDto } from './dto/aprobar-cierre.dto.js';
 import { RechazarCierreDto } from './dto/rechazar-cierre.dto.js';
 import { ResolverRemotoDto } from './dto/resolver-remoto.dto.js';
 import { RegistrarLlamadaDto } from './dto/registrar-llamada.dto.js';
+import { ReagendarOtDto } from './dto/reagendar-ot.dto.js';
 import {
   ACCION_EQUIPO,
   ACCIONES_EQUIPO_RETIRO,
@@ -52,6 +55,8 @@ export class OrdenesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('mi_dia') mi_dia?: string,
+    @Query('id_tecnico') id_tecnico?: string,
+    @Query('activas') activas?: string,
   ) {
     const filtros: Record<string, unknown> = {
       estado,
@@ -72,6 +77,16 @@ export class OrdenesController {
       filtros.dia_hasta = hasta;
     }
 
+    // SC-255: las OT activas de un tecnico, para reasignarlas antes de
+    // desactivar su cuenta.
+    if (activas === 'true' || activas === '1') filtros.activas = true;
+    if (id_tecnico) {
+      const id = Number(id_tecnico);
+      if (!Number.isInteger(id) || id <= 0) throw new BadRequestException('id_tecnico inválido');
+      filtros.id_tecnico = id;
+    }
+
+    // Va al final a proposito: un tecnico ve solo las suyas, pida lo que pida.
     if (user.rol === 'TECNICO') {
       filtros.id_tecnico = user.userId;
     }
@@ -85,10 +100,20 @@ export class OrdenesController {
     return this.ordenesService.listarTecnicos(user.id_empresa);
   }
 
-  @Roles('ADMIN', 'JEFE_TECNICO', 'TECNICO')
+  // SC-260: sin TECNICO. Devuelve la OT completa, con el ticket y la llamada
+  // de cortesia, y de cualquier cliente de la empresa: es para la ficha del
+  // administrador. El tecnico usa `historial-cliente`, recortado.
+  @Roles('ADMIN', 'JEFE_TECNICO')
   @Get('historial-fallas/:id_cliente')
   historialFallas(@Param('id_cliente') idCliente: string, @CurrentUser() user: UsuarioAutenticado) {
     return this.ordenesService.historialFallas(+idCliente, user.id_empresa);
+  }
+
+  /** SC-260: ordenes anteriores del cliente, de solo lectura y recortadas. */
+  @Roles('TECNICO')
+  @Get('historial-cliente/:id_cliente')
+  historialClienteTecnico(@Param('id_cliente', ParseIntPipe) idCliente: number, @CurrentUser() user: UsuarioAutenticado) {
+    return this.ordenesService.historialClienteTecnico(idCliente, user);
   }
 
   @Roles('ADMIN', 'JEFE_TECNICO', 'TECNICO')
@@ -186,6 +211,17 @@ export class OrdenesController {
     @CurrentUser() user: UsuarioAutenticado,
   ) {
     return this.ordenesService.cambiarPrioridad(+id, dto, user.userId, user.id_empresa);
+  }
+
+  // SC-228: el jefe tecnico mueve la fecha de la visita.
+  @Roles('ADMIN', 'JEFE_TECNICO')
+  @Patch(':id/reagendar')
+  reagendarOT(
+    @Param('id') id: string,
+    @Body() dto: ReagendarOtDto,
+    @CurrentUser() user: UsuarioAutenticado,
+  ) {
+    return this.ordenesService.reagendarOT(+id, dto, user.userId, user.id_empresa);
   }
 
   @Roles('TECNICO')

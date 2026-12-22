@@ -1,3 +1,4 @@
+import { ESTADOS_TICKET_PENDIENTES, filtroEstadoTicket, slaVencido } from '../tickets/tickets.constants.js';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { rangoDiaOperacion } from '../common/utils/dia-habil.util.js';
@@ -16,7 +17,7 @@ export class DashboardService {
     private sinReagendar: SinReagendarService,
   ) {}
 
-  async indicadoresDelDia(id_empresa: number) {
+  async indicadoresDelDia(id_empresa: number, ahora = new Date()) {
     // La jornada se resuelve con el mismo helper que usa la vista de terreno
     // (CU-11): devuelve instantes, no hora de pared, asi que la ventana no se
     // corre contra `fecha_completada`, que es un timestamp sin zona en UTC.
@@ -41,6 +42,7 @@ export class DashboardService {
       tiempoPromedioCierre,
       sinReagendarVencidas,
       rechazadasHoy,
+      ticketsPendientes,
     ] = await Promise.all([
       this.prisma.orden_trabajo.groupBy({
         by: ['estado'],
@@ -158,6 +160,14 @@ export class DashboardService {
           fecha_hora: { gte: inicio_dia, lt: fin_dia },
         },
       }),
+
+      // SC-242: los tickets que esperan algo del jefe tecnico, de cualquier
+      // origen. Mismo filtro que el panel, para que la cifra de la tarjeta y el
+      // total del panel filtrado coincidan. Son pocos: el SLA se calcula aca.
+      this.prisma.ticket.findMany({
+        where: { id_empresa, OR: ESTADOS_TICKET_PENDIENTES.map((e) => filtroEstadoTicket(e)) },
+        select: { fecha_creacion: true, categoria: { select: { sla_horas: true } } },
+      }),
 ]);
 
     const ot_por_estado = {
@@ -212,6 +222,12 @@ export class DashboardService {
       ot_completadas_hoy: completadasHoy,
       ot_rechazadas_hoy: rechazadasHoy,
       tiempo_promedio_cierre: tiempoPromedioCierre[0]?.horas_promedio ?? null,
+      tickets_abiertos: {
+        total: ticketsPendientes.length,
+        sla_vencido: ticketsPendientes.filter((t) =>
+          slaVencido(t.fecha_creacion, t.categoria?.sla_horas ?? null, ahora),
+        ).length,
+      },
       fecha_actualizacion: new Date(),
     };
   }

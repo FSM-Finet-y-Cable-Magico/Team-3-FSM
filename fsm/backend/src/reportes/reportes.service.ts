@@ -2,6 +2,15 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { rangoDiaOperacion, ZONA_OPERACION } from '../common/utils/dia-habil.util.js';
 import {
+  calcularConsumo,
+  mesActual,
+  MESES_PROMEDIO,
+  mesesAnteriores,
+  rangoMesOperacion,
+  validarMes,
+  type ConsumoMensual,
+} from './consumo-mensual.js';
+import {
   DIAS_VENTANA_RECURRENCIA,
   UMBRAL_REPARACIONES_RECURRENTES,
 } from '../ordenes/reparaciones-recurrentes.service.js';
@@ -255,6 +264,67 @@ export class ReportesService {
       pendientes_aprobacion: ots.filter((o) => o.estado === 'PENDIENTE_APROBACION').length,
       materiales: this.agruparMateriales(ots),
     };
+  }
+
+  /**
+   * SC-240: consumo mensual de materiales y equipos instalados, para planificar
+   * la compra del mes siguiente. Lee el mes elegido (por defecto, el actual) y
+   * los `MESES_PROMEDIO` anteriores en una sola consulta; el calculo esta en
+   * `consumo-mensual.ts`.
+   *
+   * Mismo criterio que CU-23: entran los cierres que esperan aprobacion, porque
+   * el material ya se gasto.
+   */
+  async consumoMensual(id_empresa: number, mes?: string, ahora = new Date()): Promise<ConsumoMensual> {
+    const elegido = mes ?? mesActual(ahora);
+    const { y, m } = validarMes(elegido);
+    const [ya, ma] = mesesAnteriores(y, m, MESES_PROMEDIO).at(-1)!.split('-').map(Number);
+
+    const ots = await this.prisma.orden_trabajo.findMany({
+      where: {
+        id_empresa,
+        estado: { in: ['COMPLETADA', 'PENDIENTE_APROBACION'] },
+        fecha_completada: { gte: rangoMesOperacion(ya, ma).desde, lt: rangoMesOperacion(y, m).hasta },
+      },
+      select: {
+        fecha_completada: true,
+        tipo_ot: true,
+        estado: true,
+        cierre_equipos: true,
+        materiales: { select: { cantidad: true, tipo_equipo: { select: { nombre: true } } } },
+      },
+    });
+
+    // Solo los instalados: lo retirado vuelve a bodega, no se compra.
+    const seriesDe = (o: { cierre_equipos: unknown }) =>
+      ((o.cierre_equipos as { instalados?: { numero_serie: string }[] } | null)?.instalados ?? []).map(
+        (e) => e.numero_serie,
+      );
+    const series = [...new Set(ots.flatMap(seriesDe))];
+    // El tipo de cada serie es de Inventario: se lee, no se escribe. Sin
+    // distinguir mayusculas, igual que `validarSeries` al cerrar: el cierre sube
+    // la serie a mayusculas y el inventario de G1 no promete guardarla asi.
+    const tipos = series.length
+      ? await this.prisma.unidad_equipo.findMany({
+          where: { numero_serie: { in: series, mode: 'insensitive' } },
+          select: { numero_serie: true, tipo_equipo: { select: { nombre: true } } },
+        })
+      : [];
+    const tipoDe = new Map(tipos.map((t) => [t.numero_serie.toUpperCase(), t.tipo_equipo?.nombre ?? null]));
+
+    return calcularConsumo(
+      elegido,
+      ots
+        .filter((o) => o.fecha_completada)
+        .map((o) => ({
+          fecha_completada: o.fecha_completada!,
+          tipo_ot: o.tipo_ot,
+          estado: o.estado,
+          materiales: o.materiales,
+          equipos: seriesDe(o).map((s) => tipoDe.get(s.toUpperCase()) ?? null),
+        })),
+      ahora,
+    );
   }
 
   // ---------------------------------------------------------------------------

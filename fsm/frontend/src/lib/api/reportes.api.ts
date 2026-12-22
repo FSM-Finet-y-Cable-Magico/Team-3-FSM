@@ -160,3 +160,33 @@ export function resumenMateriales(token: string, fecha?: string): Promise<Resume
   const qs = fecha ? `?fecha=${fecha}` : '';
   return pedirJson(token, `${API_URL}/api/reportes/materiales${qs}`, undefined, 'Error al cargar el resumen de materiales');
 }
+
+/** SC-240: una fila del consumo mensual (material o tipo de equipo). */
+export interface FilaConsumo {
+  nombre: string;
+  total_mes: number;
+  /** Null sin instalaciones en el mes. */
+  promedio_por_instalacion: number | null;
+  /** Null sin meses anteriores con OT cerradas. */
+  promedio_mensual: number | null;
+}
+
+/** SC-240: consumo del mes y promedios, para planificar la compra. */
+export interface ConsumoMensual {
+  /** YYYY-MM */
+  mes: string;
+  /** Es el mes actual: el total es parcial. */
+  en_curso: boolean;
+  total_ot: number;
+  instalaciones: number;
+  pendientes_aprobacion: number;
+  /** Meses anteriores (hasta 3) con OT cerradas, de los que sale el promedio mensual. */
+  meses_promedio: number;
+  materiales: FilaConsumo[];
+  equipos: FilaConsumo[];
+}
+
+export function consumoMensual(token: string, mes?: string): Promise<ConsumoMensual> {
+  const qs = mes ? `?mes=${mes}` : '';
+  return pedirJson(token, `${API_URL}/api/reportes/materiales/mensual${qs}`, undefined, 'Error al cargar el consumo mensual');
+}

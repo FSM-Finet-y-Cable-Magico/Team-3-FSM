@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { urlMiniaturaEvidencia } from '../src/lib/utils/cloudinary';
 import { urlSegura } from '../src/lib/utils/url';
+import { armarBloqueHorario } from '../src/lib/utils/bloque-horario';
 
 const imagen = readFileSync(new URL('../static/logo_finet.png', import.meta.url));
 const archivo = { name: 'evidencia.png', mimeType: 'image/png', buffer: imagen };
@@ -13,7 +14,7 @@ const ot = { id_ot: 1, id_tecnico: 7, id_empresa: 1, id_cliente: 1, tipo_ot: 'IN
 
 async function preparar(page: Page) {
   page.on('pageerror', error => console.error('Error de navegador:', error.message));
-  const registro = { cierres: [] as unknown[], estados: [] as Record<string, unknown>[], clientes: 0, fotos: 0, imagenesRemotas: 0, pendientes: [] as Route[], modo: 'ok', equiposCaidos: false, tokenVencido: false, estadoFalla: false, tecnicos: [] as any[], detenidas: [] as any[], descartadas: [] as number[], reasignaciones: [] as any[], prioridades: [] as any[], alertas: [] as any[], destinatarios: null as any, avisos: [] as any[], configuracion: { umbral: null as number | null, guardados: [] as (number | null)[] }, plantillas: [{ id_plantilla: 5, id_empresa: 1, tipo_evento: 'FALLA', canal: 'SMS', contenido_texto: 'Hola', tiempo_estimado_reparacion: '1 hora', activa: true, es_base: false, editable: true, variables_usadas: [] }] as any[] };
+  const registro = { cierres: [] as unknown[], estados: [] as Record<string, unknown>[], clientes: 0, fotos: 0, imagenesRemotas: 0, pendientes: [] as Route[], modo: 'ok', equiposCaidos: false, tokenVencido: false, estadoFalla: false, tecnicos: [] as any[], detenidas: [] as any[], descartadas: [] as number[], reasignaciones: [] as any[], prioridades: [] as any[], alertas: [] as any[], destinatarios: null as any, avisos: [] as any[], reagendamientos: [] as any[], avisosAnulados: 0, configuracion: { umbral: null as number | null, guardados: [] as (number | null)[] }, plantillas: [{ id_plantilla: 5, id_empresa: 1, tipo_evento: 'FALLA', canal: 'SMS', contenido_texto: 'Hola', tiempo_estimado_reparacion: '1 hora', activa: true, es_base: false, editable: true, variables_usadas: [] }] as any[] };
   await page.addInitScript(() => {
     const urls = { creadas: [] as string[], liberadas: [] as string[] };
     Object.assign(window, { urlsDePrueba: urls });
@@ -120,6 +121,11 @@ async function preparar(page: Page) {
       registro.reasignaciones.push({ id_ot: Number(ruta.split('/').at(-2)), ...req.postDataJSON() });
       registro.detenidas = [];
       return responder(ot);
+    }
+    if (/\/ordenes\/\d+\/reagendar$/.test(ruta)) {
+      const cuerpo = req.postDataJSON();
+      registro.reagendamientos.push(cuerpo);
+      return responder({ ...ot, estado: 'ASIGNADA', fecha_programada: cuerpo.fecha_programada, avisos_anulados: registro.avisosAnulados });
     }
     if (/\/ordenes\/\d+\/prioridad$/.test(ruta)) {
       const id = Number(ruta.split('/').at(-2));
@@ -328,6 +334,17 @@ test('el tecnico deja un comentario al cerrar y viaja recortado', async ({ page 
   await page.getByRole('button', { name: 'Cerrar OT', exact: true }).click();
   await expect(page).toHaveURL(/\/terreno$/);
   expect(registro.cierres[0]).toMatchObject({ comentario_tecnico: 'El cliente pidio el router en el living' });
+});
+
+test('SC-260: el comentario del cierre avisa que lo leeran los tecnicos que vuelvan donde el cliente', async ({ page }) => {
+  await preparar(page); await login(page); await page.goto('/terreno/cerrar/1');
+  await page.locator('input[type=file]').setInputFiles(archivo);
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+
+  await expect(page.getByLabel('Comentarios del cierre (opcional)')).toHaveAccessibleDescription(
+    'Lo leerán el jefe técnico y los técnicos que visiten después a este cliente.',
+  );
 });
 
 test('sin comentario, el cierre no manda el campo', async ({ page }) => {
@@ -1276,6 +1293,32 @@ test('CU-23: el resumen diario muestra los materiales por tecnico y avisa lo que
   await expect.poll(() => fechas.at(-1)).toBe('2026-09-28');
 });
 
+// SC-240: consumo mensual de materiales, para planificar la compra.
+test('SC-240: el consumo mensual muestra total, promedio por instalacion y promedio de meses anteriores', async ({ page }) => {
+  await preparar(page);
+  const meses: (string | null)[] = [];
+  await page.route('http://127.0.0.1:3000/api/reportes/materiales/mensual*', route => {
+    meses.push(new URL(route.request().url()).searchParams.get('mes'));
+    return route.fulfill({ json: {
+      mes: '2026-12', en_curso: true, total_ot: 3, instalaciones: 2, pendientes_aprobacion: 1, meses_promedio: 1,
+      materiales: [{ nombre: 'Cable drop', total_mes: 200, promedio_por_instalacion: 90, promedio_mensual: 60 }],
+      equipos: [{ nombre: 'ONT ZTE', total_mes: 3, promedio_por_instalacion: 1, promedio_mensual: null }],
+    } });
+  });
+  await login(page, 'admin'); await page.goto('/admin/reportes');
+  await page.getByRole('link', { name: 'Consumo mensual de materiales →' }).click();
+
+  await expect(page.getByRole('row', { name: /Cable drop/ })).toHaveText(/Cable drop\s*200\s*90\s*60/);
+  await expect(page.getByRole('row', { name: /ONT ZTE/ })).toHaveText(/ONT ZTE\s*3\s*1\s*—/);
+  await expect(page.getByText('Promedio mensual de 1 mes anterior con datos.').first()).toBeVisible();
+  await expect(page.getByText('Incluye 1 cierre que espera aprobación')).toBeVisible();
+  // El total de un mes a medias no se compara de igual a igual con el promedio.
+  await expect(page.getByText('Mes en curso: el total llega hasta hoy.')).toBeVisible();
+
+  await page.getByLabel('Mes').fill('2026-11');
+  await expect.poll(() => meses.at(-1)).toBe('2026-11');
+});
+
 // CU-34: datos consolidados de las empresas.
 test('CU-34: el ADMIN compara las empresas en una sola pantalla', async ({ page }) => {
   await preparar(page);
@@ -1353,6 +1396,104 @@ test('CU-29/30: el panel lista los tickets, marca el SLA vencido y registra uno 
 
   await expect(page.getByText('Ticket TK-NUEVO23 creado')).toBeVisible();
   expect(registro.creados).toEqual([{ rut_cliente: '12345678-5', id_categoria: 1, origen: 'TELEFONO', descripcion: 'Sin internet desde ayer' }]);
+});
+
+test('CU-29: el ticket nuevo se abre buscando al cliente por nombre', async ({ page }) => {
+  await preparar(page);
+  const registro = await prepararTickets(page);
+  const buscados: (string | null)[] = [];
+  await page.route(/\/api\/clientes\?/, route => {
+    buscados.push(new URL(route.request().url()).searchParams.get('nombre'));
+    return route.fulfill({ json: { total: 3, page: 1, limit: 10, data: [
+      { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+      { ...cliente, id_cliente: 2, rut: null, nombre_completo: 'Cliente sin documento', direccion_principal: undefined, direcciones: [] },
+      { ...cliente, id_cliente: 3, rut: '11111111-1', estado: 'SUSPENDIDO', nombre_completo: 'Cliente suspendido', direccion_principal: undefined, direcciones: [] },
+    ] } });
+  });
+  await login(page, 'admin'); await page.goto('/admin/tickets');
+
+  await page.getByRole('button', { name: 'Nuevo ticket' }).click();
+  const dialogo = page.getByRole('dialog');
+  await dialogo.getByRole('tab', { name: 'Por nombre' }).click();
+  await dialogo.getByLabel('Nombre del cliente').fill('prueba');
+  // Sin RUT o sin servicio activo no se puede abrir ticket: se listan, pero no se eligen.
+  await expect(dialogo.getByRole('button', { name: /Cliente sin documento/ })).toBeDisabled();
+  await expect(dialogo.getByRole('button', { name: /Cliente suspendido/ })).toBeDisabled();
+  expect(buscados).toEqual(['prueba']);
+  await dialogo.getByRole('button', { name: /Cliente de prueba/ }).click();
+  await expect(dialogo.getByText('El Quisco')).toBeVisible();
+
+  await dialogo.getByLabel('Problema').selectOption({ label: 'Sin internet (SLA 4 h)' });
+  await dialogo.getByRole('button', { name: 'Crear ticket' }).click();
+
+  await expect(page.getByText('Ticket TK-NUEVO23 creado')).toBeVisible();
+  expect(registro.creados).toEqual([{ rut_cliente: '12345678-5', id_categoria: 1, origen: 'TELEFONO' }]);
+});
+
+// SC-242: tickets abiertos en el dashboard, con enlace al panel filtrado.
+const indicadoresDashboard = (tickets_abiertos: { total: number; sla_vencido: number }) => ({
+  ot_por_estado: { PENDIENTE: 0, PENDIENTE_CLIENTE_AUSENTE: 0, ASIGNADA: 0, EN_CURSO: 0, PENDIENTE_APROBACION: 0, COMPLETADA: 0, CANCELADA: 0 },
+  ot_criticas_activas: 0, ot_rechazadas_hoy: 0, clientes_reparacion_recurrente: 0, tecnicos: [], ultimas_completadas: [],
+  total_clientes_activos: 0, resueltas_remotamente_hoy: 0, ot_sin_reagendar_30_dias: 0, ot_completadas_hoy: 0,
+  tiempo_promedio_cierre: null, fecha_actualizacion: '2026-12-21T15:00:00Z', tickets_abiertos,
+});
+
+test('SC-242: la tarjeta de tickets abiertos dice cuantos tienen el SLA vencido y lleva al panel filtrado', async ({ page }) => {
+  await preparar(page);
+  await prepararTickets(page);
+  const estados: (string | null)[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/tickets') estados.push(url.searchParams.get('estado'));
+  });
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 7, sla_vencido: 2 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  const tarjeta = page.getByRole('link', { name: /Tickets Abiertos/ });
+  await expect(tarjeta).toContainText('7');
+  await expect(tarjeta).toContainText('2 con SLA vencido');
+
+  await tarjeta.click();
+  await expect(page).toHaveURL(/\/admin\/tickets\?estado=ABIERTO,EN_PROGRESO$/);
+  await expect(page.getByLabel('Estado')).toHaveValue('ABIERTO,EN_PROGRESO');
+  await expect(page.getByLabel('Estado').locator('option:checked')).toHaveText('Abiertos y en progreso');
+  await expect.poll(() => estados.at(-1)).toBe('ABIERTO,EN_PROGRESO');
+});
+
+test('SC-242: en un notebook de 1100 px los titulos de la primera fila caben en una linea', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await preparar(page);
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 7, sla_vencido: 2 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  for (const titulo of ['OT Pendientes', 'Tickets Abiertos']) {
+    const caja = await page.getByText(titulo, { exact: true }).boundingBox();
+    // text-sm: una linea mide unos 20 px; dos lineas, 40.
+    expect(caja!.height, titulo).toBeLessThan(30);
+  }
+});
+
+test('SC-242: sin tickets vencidos la tarjeta dice que el SLA esta al dia', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/dashboard(\?.*)?$/, route => route.fulfill({ json: indicadoresDashboard({ total: 3, sla_vencido: 0 }) }));
+  await login(page, 'admin'); await page.goto('/admin/dashboard');
+
+  await expect(page.getByRole('link', { name: /Tickets Abiertos/ })).toContainText('SLA al día');
+});
+
+test('SC-242: un estado desconocido en el enlace deja el panel en Todos', async ({ page }) => {
+  await preparar(page);
+  await prepararTickets(page);
+  const estados: (string | null)[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/tickets') estados.push(url.searchParams.get('estado'));
+  });
+  await login(page, 'admin'); await page.goto('/admin/tickets?estado=FOO');
+
+  await expect(page.getByRole('cell', { name: 'TK-VENCIDO' })).toBeVisible();
+  await expect(page.getByLabel('Estado')).toHaveValue('');
+  expect(estados).toEqual([null]);
 });
 
 test('CU-30/32: desde el detalle se toma, se reclasifica y se resuelve un ticket', async ({ page }) => {
@@ -1479,6 +1620,81 @@ test('MOD RF-32: la tarjeta de terreno muestra el nivel del cliente', async ({ p
   await expect(page.getByText('Riesgo AMARILLO')).toBeVisible();
 });
 
+// SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente.
+const ordenAnterior = (extra: Record<string, unknown> = {}) => ({
+  id_ot: 40, tipo_ot: 'REPARACION', estado: 'COMPLETADA', fecha_completada: '2026-11-03T18:30:00.000Z',
+  tecnico: 'Ana Díaz', categoria_falla: 'Sin señal', potencia_optica_dbm: -21.4, resuelto_remotamente: false,
+  observaciones: 'Cliente reporta cortes',
+  reparacion: { falla_reportada: 'Sin internet desde ayer', solucion_aplicada: 'cambio de conector', resultado: 'RESUELTO' },
+  equipos_instalados: [], equipos_retirados: [{ numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: true, diagnostico: 'Equipo quemado' }],
+  materiales: [{ nombre: 'Conector SC/APC', cantidad: 2 }], fotos: [], comentario: 'Quedó con buena señal',
+  ...extra,
+});
+
+test('SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente', async ({ page }) => {
+  await preparar(page);
+  const pedidos: string[] = [];
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => {
+    pedidos.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: [
+      ordenAnterior(),
+      ordenAnterior({ id_ot: 41, fecha_completada: '2026-09-10T15:00:00.000Z', reparacion: null, comentario: null, materiales: [], equipos_retirados: [] }),
+      ordenAnterior({ id_ot: 12, tipo_ot: 'INSTALACION', estado: 'PENDIENTE_APROBACION', fecha_completada: '2026-08-15T15:00:00.000Z', categoria_falla: null, reparacion: null,
+        equipos_retirados: [], equipos_instalados: [{ numero_serie: 'ZTE-NUEVA', accion: 'INSTALADO_EN_CLIENTE', con_dano: false, diagnostico: null }] }),
+    ] });
+  });
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  await expect(hoja).toBeVisible();
+  expect(pedidos).toEqual(['/api/ordenes/historial-cliente/1']);
+  await expect(hoja.getByText('Falla frecuente: Sin señal')).toBeVisible();
+  await expect(hoja.getByText('Espera aprobación')).toBeVisible();
+
+  const reparacion = hoja.getByRole('button', { name: /03-11-2026/ });
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'false');
+  await reparacion.click();
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'true');
+  await expect(hoja.getByText('cambio de conector')).toBeVisible();
+  await expect(hoja.getByText('Resuelto', { exact: true })).toBeVisible();
+  await expect(hoja.getByText(/ZTE-A1B2.*con daño/)).toBeVisible();
+  await expect(hoja.getByText('Conector SC/APC × 2')).toBeVisible();
+  await expect(hoja.getByText('Quedó con buena señal')).toBeVisible();
+
+  await reparacion.click();
+  await expect(hoja.getByText('cambio de conector')).toBeHidden();
+});
+
+test('SC-260: una serie repetida en un cierre viejo no deja la hoja sin responder', async ({ page }) => {
+  await preparar(page);
+  const repetido = { numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: false, diagnostico: null };
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ json: [
+    ordenAnterior({ equipos_retirados: [repetido, repetido], equipos_instalados: [repetido, repetido] }),
+  ] }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  const orden = hoja.getByRole('button', { name: /03-11-2026/ });
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(4);
+  // Sigue respondiendo: se cierra y se vuelve a abrir.
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(0);
+});
+
+test('SC-260: si el servidor niega el historial, el tecnico ve el motivo', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ status: 403, json: {
+    statusCode: 403, message: 'Solo puede ver el historial de clientes con una OT suya en curso',
+  } }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  await expect(page.getByText('Solo puede ver el historial de clientes con una OT suya en curso')).toBeVisible();
+});
+
 // CU-35: lista roja al crear la OT.
 async function prepararNuevaOt(page: Page, verificacion: unknown) {
   const creadas: any[] = [];
@@ -1504,6 +1720,7 @@ test('CU-35: un cliente vetado bloquea la instalacion y solo el ADMIN la anula c
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
 
   await expect(page.getByText('CLIENTE VETADO — Motivo: Deuda impaga de tres meses')).toBeVisible();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
@@ -1528,6 +1745,7 @@ test('CU-35: el jefe tecnico no puede anular el bloqueo y se le dice por que', a
   await login(page, 'jefe'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
 
   await expect(page.getByText('Solo el administrador puede anular un bloqueo por lista roja.')).toBeVisible();
@@ -1546,10 +1764,58 @@ test('CU-35: una direccion con antecedentes muestra la advertencia sin bloquear'
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
 
   await expect(page.getByText('Esta dirección tiene antecedentes de clientes vetados')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Crear OT' })).toBeEnabled();
+});
+
+test('nueva OT: se busca por nombre, se confirma el cliente y la OT sale con su RUT', async ({ page }) => {
+  await preparar(page);
+  const creadas = await prepararNuevaOt(page, { vetado: null, mensaje: null, advertencia: null });
+  const buscados: (string | null)[] = [];
+  await page.route(/\/api\/clientes\?/, route => {
+    buscados.push(new URL(route.request().url()).searchParams.get('nombre'));
+    return route.fulfill({ json: { total: 2, page: 1, limit: 10, data: [
+      { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+      { ...cliente, id_cliente: 2, rut: null, nombre_completo: 'Cliente sin documento', direccion_principal: undefined, direcciones: [] },
+    ] } });
+  });
+  await page.route(/\/api\/clientes\/rut\//, route =>
+    route.fulfill({ json: { cliente: { ...cliente, contratos_activos: [] }, historial_ot: [] } }));
+  await login(page, 'admin'); await page.goto('/admin/ot/nueva');
+
+  await page.getByRole('tab', { name: 'Por nombre' }).click();
+  await page.getByLabel('Nombre del cliente').fill('prueba');
+  // Sin RUT no se puede crear la OT: se lista, pero no se elige.
+  await expect(page.getByRole('button', { name: /Cliente sin documento/ })).toBeDisabled();
+  expect(buscados).toEqual(['prueba']);
+  await page.getByRole('button', { name: /Cliente de prueba/ }).click();
+
+  await expect(page.getByText('Confirme que es el cliente correcto')).toBeVisible();
+  await expect(page.getByText('12.345.678-5')).toBeVisible();
+  await expect(page.getByText('912345678')).toBeVisible();
+  await expect(page.getByLabel('Tipo de OT *')).toHaveCount(0);
+
+  // Volver conserva los resultados: se puede elegir otro sin buscar de nuevo.
+  await page.getByRole('button', { name: 'No es este cliente' }).click();
+  await page.getByRole('button', { name: /Cliente de prueba/ }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
+
+  await page.getByLabel('Tipo de OT *').selectOption('REPARACION');
+  await page.getByRole('button', { name: 'Crear OT' }).click();
+  await expect.poll(() => creadas.length).toBe(1);
+  expect(creadas[0]).toMatchObject({ rut_cliente: '12345678-5', tipo_ot: 'REPARACION' });
+});
+
+test('el listado de clientes muestra la comuna de la direccion principal', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/clientes\?/, route => route.fulfill({ json: { total: 1, page: 1, limit: 20, data: [
+    { ...cliente, direccion_principal: undefined, direcciones: [{ direccion_completa: 'Calle de prueba 100', comuna: 'El Quisco' }] },
+  ] } }));
+  await login(page, 'admin'); await page.goto('/admin/clientes');
+  await expect(page.getByRole('cell', { name: 'El Quisco' })).toBeVisible();
 });
 
 // CU-56: modalidad de resolucion.
@@ -1634,6 +1900,23 @@ test('CU-31: el panel lista a quien llamar y registra una llamada conforme', asy
   await fila.getByRole('button', { name: 'Conforme', exact: true }).click();
   await expect(page.getByRole('row', { name: /Ana Soto/ })).toHaveCount(0);
   expect(registro.pedidos).toEqual([{ id: 40, cuerpo: { resultado: 'CONFORME' } }]);
+});
+
+test('CU-31: sin respuesta cierra la llamada al primer intento', async ({ page }) => {
+  await preparar(page);
+  const registro = await prepararLlamadas(page);
+  await page.route(/\/api\/ordenes\/40\/llamada-cortesia$/, route =>
+    route.fulfill({ status: 201, json: { id_ot: 40, resultado: 'SIN_CONTACTO', intento: 1, id_ot_reparacion: null } }));
+  await login(page, 'admin'); await page.goto('/admin/llamadas');
+
+  const fila = page.getByRole('row', { name: /Ana Soto/ });
+  await expect(fila).toContainText('Sin llamar');
+  await expect(page.getByRole('columnheader', { name: 'Llamada' })).toBeVisible();
+  await fila.getByRole('button', { name: 'Sin respuesta' }).click();
+
+  await expect(page.getByText('OT #40: sin respuesta. Conformidad no confirmada por falta de contacto.')).toBeVisible();
+  await expect(page.getByText(/de 3|tercer intento/)).toHaveCount(0);
+  expect(registro.pedidos).toEqual([]);
 });
 
 test('CU-31: no conforme pide el reclamo y enlaza la reparacion creada', async ({ page }) => {
@@ -1772,6 +2055,7 @@ async function prepararPuertos(page: Page, puertosCaja: any[]) {
   await login(page, 'admin'); await page.goto('/admin/ot/nueva');
   await page.getByLabel('RUT del cliente').fill('12345678-5');
   await page.getByRole('button', { name: 'Buscar' }).click();
+  await page.getByRole('button', { name: 'Confirmar y continuar' }).click();
   await page.getByLabel('Tipo de OT *').selectOption('INSTALACION');
   await page.getByLabel('Caja NAP').selectOption({ label: 'NAP-B · Norte (2 sin registro)' });
   return creadas;
@@ -2038,4 +2322,166 @@ test('SC-255: se entra con el correo y se muestra el nombre, aunque no haya nomb
   await login(page, 'tecnico', ' jose@finet.cl ');
   expect(enviado).toMatchObject({ nombre_usuario: 'jose@finet.cl' });
   await expect(page.getByText('José Muñoz')).toBeVisible();
+});
+
+test.describe('SC-228: reagendar la fecha de una OT', () => {
+  // El jefe elige la hora en su reloj; el instante que viaja tiene que ser el
+  // de Santiago, que es donde opera la empresa.
+  test.use({ timezoneId: 'America/Santiago' });
+  const otEn = (estado: string, extra: Record<string, unknown> = {}) => ({
+    ...ot, estado, fecha_programada: '2026-12-17T13:00:00.000Z', ...extra,
+  });
+  async function abrir(page: Page, otServida: Record<string, unknown>) {
+    const registro = await preparar(page);
+    await page.route('http://127.0.0.1:3000/api/ordenes/1', route => route.fulfill({ json: otServida }));
+    await login(page, 'admin');
+    await page.goto('/admin/ot/1');
+    return registro;
+  }
+  async function llenar(page: Page, { dia = '19', mes = '12', anio = '2026', hora = '15:00', motivo = 'Cliente no estará', comentario = '' } = {}) {
+    const dialogo = page.getByRole('dialog');
+    if (dia) await dialogo.locator('#reagendar-dia').fill(dia);
+    if (mes) await dialogo.locator('#reagendar-mes').fill(mes);
+    if (anio) await dialogo.locator('#reagendar-anio').fill(anio);
+    if (hora) await dialogo.locator('#reagendar-hora').fill(hora);
+    if (motivo) await dialogo.locator('#reagendar-motivo').selectOption({ label: motivo });
+    if (comentario) await dialogo.locator('#reagendar-comentario').fill(comentario);
+    return dialogo;
+  }
+
+  test('el jefe reagenda una OT asignada con fecha, motivo y comentario', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { comentario: 'Llamó, no estará el jueves' });
+    await expect(dialogo.getByText('Fecha actual: 17-12-2026')).toBeVisible();
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(registro.reagendamientos).toEqual([
+      { fecha_programada: '2026-12-19T18:00:00.000Z', motivo: 'CLIENTE_NO_PUEDE', comentario: 'Llamó, no estará el jueves' },
+    ]);
+  });
+
+  test('sin fecha completa no se envia y lo dice', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { hora: '' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('Indique la nueva fecha y hora')).toBeVisible();
+    expect(registro.reagendamientos).toEqual([]);
+  });
+
+  test('con motivo Otro pide el comentario antes de enviar', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { motivo: 'Otro' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('Indique el motivo en el comentario')).toBeVisible();
+    expect(registro.reagendamientos).toEqual([]);
+  });
+
+  test('en cliente ausente el jefe ve Reagendar y no Reintentar visita', async ({ page }) => {
+    await abrir(page, otEn('PENDIENTE_CLIENTE_AUSENTE', { obs_cliente_ausente: 'No abrió nadie' }));
+    await expect(page.getByRole('button', { name: 'Reagendar', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reintentar visita' })).toHaveCount(0);
+  });
+
+  test('una OT pendiente sin fecha tambien se puede reagendar', async ({ page }) => {
+    await abrir(page, otEn('PENDIENTE', { id_tecnico: null, fecha_programada: null }));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    await expect(page.getByRole('dialog').getByText('Fecha actual: Sin fecha')).toBeVisible();
+  });
+
+  test('si se anulo un aviso de mantencion, lo informa', async ({ page }) => {
+    const registro = await abrir(page, otEn('ASIGNADA'));
+    registro.avisosAnulados = 1;
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page);
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(page.getByText('se anuló porque era para la fecha anterior')).toBeVisible();
+  });
+
+  test('si el servidor rechaza, el error queda en el modal y lo escrito no se pierde', async ({ page }) => {
+    await abrir(page, otEn('ASIGNADA'));
+    await page.route('http://127.0.0.1:3000/api/ordenes/1/reagendar', route =>
+      route.fulfill({ status: 400, json: { message: 'No se puede reagendar una OT en estado EN_CURSO', statusCode: 400 } }));
+    await page.getByRole('button', { name: 'Reagendar', exact: true }).click();
+    const dialogo = await llenar(page, { comentario: 'Llamó' });
+    await dialogo.getByRole('button', { name: 'Reagendar', exact: true }).click();
+
+    await expect(dialogo.getByText('No se puede reagendar una OT en estado EN_CURSO')).toBeVisible();
+    await expect(dialogo.locator('#reagendar-comentario')).toHaveValue('Llamó');
+  });
+});
+
+test.describe('armarBloqueHorario: la hora elegida no se corre', () => {
+  // Chile cambia de hora en abril y septiembre. El desfase tiene que ser el de
+  // la fecha elegida, no el de hoy: reagendar en diciembre para abril dejaba
+  // la visita una hora antes. Los esperados no dependen del dia en que corre.
+  const zonaOriginal = process.env.TZ;
+  test.beforeAll(() => { process.env.TZ = 'America/Santiago'; });
+  test.afterAll(() => { process.env.TZ = zonaOriginal; });
+
+  test('una fecha en horario de invierno (UTC-4)', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '10:00')).toBe('2027-04-10T14:00:00.000Z');
+  });
+  test('una fecha en horario de verano (UTC-3)', () => {
+    expect(armarBloqueHorario('15', '1', '2027', '10:00')).toBe('2027-01-15T13:00:00.000Z');
+  });
+  test('un dia que no existe no se convierte en otro', () => {
+    expect(armarBloqueHorario('31', '2', '2027', '10:00')).toBeUndefined();
+    expect(armarBloqueHorario('0', '5', '2027', '10:00')).toBeUndefined();
+  });
+  test('si falta un campo no hay fecha', () => {
+    expect(armarBloqueHorario('10', '4', '2027', '')).toBeUndefined();
+  });
+});
+
+test('SC-255: el enlace del CRM sobrevive al login y deja reasignar las OT activas del tecnico', async ({ page }) => {
+  const registro = await preparar(page);
+  registro.tecnicos = [{ id_usuario: 7, nombre_completo: 'Técnico de prueba' }, { id_usuario: 9, nombre_completo: 'Otro técnico' }];
+  let activas = [{ ...ot, id_ot: 1 }, { ...ot, id_ot: 2, estado: 'PENDIENTE_CLIENTE_AUSENTE' }];
+  const pedidos: { filtros: string; empresa?: string }[] = [];
+  await page.route('http://127.0.0.1:3000/api/ordenes?*', route => {
+    pedidos.push({ filtros: new URL(route.request().url()).search, empresa: route.request().headers()['x-empresa-activa'] });
+    return route.fulfill({ json: { data: activas, page: 1, limit: 20, total: activas.length } });
+  });
+  await page.route('http://127.0.0.1:3000/api/ordenes/1/reasignar', route => {
+    activas = activas.filter(o => o.id_ot !== 1);
+    return route.fallback();
+  });
+
+  // Sin sesion: pasa por el login y vuelve a la lista pedida, no al dashboard.
+  await page.goto('/admin/ot?activas=1&id_tecnico=7&id_empresa=2');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Mostrar contraseña' }).click();
+    await expect(page.getByRole('button', { name: 'Ocultar contraseña' })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10000 });
+  await page.locator('#nombre_usuario').fill('admin.prueba');
+  await page.getByLabel('Contraseña', { exact: true }).fill('PruebaLocal123!');
+  await page.getByRole('button', { name: 'Ingresar al Sistema' }).click();
+  await expect(page).toHaveURL(/activas=1&id_tecnico=7/);
+
+  // La empresa del enlace, no la de la cuenta.
+  await expect(page.getByText('Órdenes activas de Técnico de prueba')).toBeVisible();
+  expect(pedidos.at(-1)).toMatchObject({ filtros: expect.stringMatching(/id_tecnico=7.*activas=true/), empresa: '2' });
+
+  // Cliente ausente no se puede reasignar: el Controlador lo rechaza.
+  const boton = page.getByRole('button', { name: 'Reasignar' });
+  await expect(boton).toHaveCount(1);
+  await expect(boton).toBeDisabled();
+  await expect(page.getByLabel('Reasignar a').getByRole('option')).toHaveText(['Elegir técnico…', 'Otro técnico']);
+  await page.getByLabel('Reasignar a').selectOption('9');
+  await boton.click();
+  await expect(page.getByText('OT #1 reasignada.')).toBeVisible();
+  expect(registro.reasignaciones).toEqual([{ id_ot: 1, id_tecnico: 9 }]);
+  await expect(boton).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Ver todas' }).click();
+  await expect(page).toHaveURL(/\/admin\/ot$/);
+  await expect.poll(() => pedidos.at(-1)?.filtros).not.toContain('activas');
 });

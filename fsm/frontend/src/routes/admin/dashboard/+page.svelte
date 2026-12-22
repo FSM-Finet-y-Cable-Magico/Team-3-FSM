@@ -18,6 +18,7 @@
     ICONO_USERS,
     ICONO_DESKTOP,
     ICONO_HOURGLASS,
+    ICONO_TICKET,
   } from '$lib/components/iconos-statcard';
 
   const ICONO_REFRESH = `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>`;
@@ -26,6 +27,8 @@
   let rol = $state('');
   let actualizando = $state(false);
   let indicadores = $state<IndicadoresDashboard | null>(null);
+  // SC-242: un backend sin este dato (despliegue a medias) muestra 0, no rompe.
+  const tk = $derived(indicadores?.tickets_abiertos ?? { total: 0, sla_vencido: 0 });
   let isLoading = $state(true);
   let ultimaActualizacion = $state<Date | null>(null);
   let socket: Socket | null = null;
@@ -33,7 +36,7 @@
   let unsubDashboard: (() => void) | null = null;
   // Bandera de cancelacion (#45, m1 de #24). `inicializarDashboard` tiene dos
   // llamadas a la API antes de crear el socket, y cada una arrastra su
-  // preflight de CORS: son cuatro viajes a Railway durante los cuales el
+  // preflight de CORS: son cuatro viajes al backend durante los cuales el
   // usuario puede irse del dashboard. Si eso pasa, `onDestroy` ya corrio con
   // `socket` todavia en null y su `disconnect()` no desconecta nada; sin esta
   // bandera la promesa resuelve despues y crea una conexion huerfana, que se
@@ -156,8 +159,8 @@
 
   {#if isLoading && !indicadores}
     <!-- Skeleton loaders -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      {#each [1, 2, 3, 4] as _}
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+      {#each [1, 2, 3, 4, 5] as _}
         <div class="bg-white rounded-xl border p-6 animate-pulse">
           <div class="h-4 bg-gray-200 rounded w-2/3 mb-3"></div>
           <div class="h-8 bg-gray-200 rounded w-1/3 mb-2"></div>
@@ -174,8 +177,10 @@
       {/each}
     </div>
   {:else if indicadores}
-    <!-- Fila 1: 4 cards principales -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <!-- Fila 1: 4 cards de OT y la de tickets (SC-242). Cinco columnas solo
+         desde xl: con la barra lateral, en un notebook de 1024-1280 px los
+         titulos no caben y se parten en dos lineas. -->
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
       <StatCard
         titulo="OT Pendientes"
         valor={indicadores.ot_por_estado.PENDIENTE}
@@ -208,6 +213,20 @@
         icono={ICONO_EXCLAM}
         clickable={true}
         href="/admin/ot?prioridad=CRITICA"
+      />
+      <!--
+        SC-242: los tickets que esperan algo del jefe tecnico (ABIERTO y
+        EN_PROGRESO), de cualquier origen. Los derivados no cuentan: ya estan
+        arriba como OT. El enlace deja el panel filtrado por los mismos estados.
+      -->
+      <StatCard
+        titulo="Tickets Abiertos"
+        valor={tk.total}
+        subtitulo={tk.sla_vencido > 0 ? `${tk.sla_vencido} con SLA vencido` : 'SLA al día'}
+        color={tk.sla_vencido > 0 ? 'red' : tk.total > 0 ? 'orange' : 'gray'}
+        icono={ICONO_TICKET}
+        clickable={true}
+        href="/admin/tickets?estado=ABIERTO,EN_PROGRESO"
       />
     </div>
 

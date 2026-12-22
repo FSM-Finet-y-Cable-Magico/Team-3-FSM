@@ -21,6 +21,7 @@ import {
   type MomentoFanOut,
 } from '../ordenes/fan-out/momento-fan-out.js';
 import { conDireccionResuelta } from '../ordenes/direccion-ot.js';
+import { ESTADOS_OT_ACTIVAS } from '../ordenes/ot-activas.js';
 
 const MAX_RANGO_DIAS = 90;
 
@@ -276,6 +277,36 @@ export class IntegracionesService {
     if (!ot) throw new NotFoundException(`OT ${id_ot} cerrada no encontrada en la empresa ${id_empresa}`);
 
     return construirPayloadCierre(await completarSolicitudBaja(this.prisma, ot, this.logger));
+  }
+
+  /**
+   * SC-255: las OT activas de un tecnico en UNA empresa. Van los estados
+   * contados, para que G8 no tenga que suponerlos.
+   *
+   * No comprueba que la cuenta exista: sin OT responde 0 igual. Exigir que la
+   * persona sea de la empresa esconderia las OT que le quedaron en la anterior.
+   */
+  async otActivas(scope: ApiScope, id_usuario: number, id_empresa: number) {
+    if (!Number.isInteger(id_usuario) || id_usuario <= 0) throw new BadRequestException('id de usuario inválido');
+    this.exigirEmpresa(scope, id_empresa);
+
+    const filas = await this.prisma.orden_trabajo.groupBy({
+      by: ['estado'],
+      where: { id_tecnico: id_usuario, id_empresa, estado: { in: [...ESTADOS_OT_ACTIVAS] } },
+      _count: { id_ot: true },
+    });
+    const cuenta = new Map(filas.map((f) => [f.estado, f._count.id_ot]));
+    const por_estado = Object.fromEntries(ESTADOS_OT_ACTIVAS.map((e) => [e, cuenta.get(e) ?? 0]));
+
+    const base = process.env.FRONTEND_URL?.replace(/\/+$/, '');
+    return {
+      id_usuario,
+      id_empresa,
+      ot_activas: Object.values(por_estado).reduce((a, b) => a + b, 0),
+      por_estado,
+      estados_incluidos: [...ESTADOS_OT_ACTIVAS],
+      url_listado: base ? `${base}/admin/ot?activas=1&id_tecnico=${id_usuario}&id_empresa=${id_empresa}` : null,
+    };
   }
 
   // ---- catálogo / clientes ----

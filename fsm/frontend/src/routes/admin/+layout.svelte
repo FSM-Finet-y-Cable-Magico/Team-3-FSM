@@ -3,7 +3,7 @@
   import { get } from 'svelte/store';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { authStore } from '$lib/stores/auth.store';
+  import { authStore, recordarDestino } from '$lib/stores/auth.store';
   import SelectorEmpresa from '$lib/components/SelectorEmpresa.svelte';
 
   let isAuthenticated = $state(false);
@@ -15,6 +15,7 @@
     authStore.checkAuth();
     const state = get(authStore);
     if (!state.isAuthenticated) {
+      recordarDestino(location.pathname + location.search);
       goto('/login');
       return;
     }

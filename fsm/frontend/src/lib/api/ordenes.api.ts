@@ -127,6 +127,9 @@ export async function listarOT(
      * FiNet, no el reloj del dispositivo.
      */
     mi_dia?: boolean;
+    /** SC-255: las OT activas de un tecnico. Los estados los decide el Controlador. */
+    id_tecnico?: number;
+    activas?: boolean;
   },
 ): Promise<{ data: OT[]; total: number; page: number; limit: number }> {
   const params = new URLSearchParams();
@@ -136,6 +139,8 @@ export async function listarOT(
   if (filtros?.page) params.set('page', String(filtros.page));
   if (filtros?.limit) params.set('limit', String(filtros.limit));
   if (filtros?.mi_dia) params.set('mi_dia', 'true');
+  if (filtros?.id_tecnico) params.set('id_tecnico', String(filtros.id_tecnico));
+  if (filtros?.activas) params.set('activas', 'true');
   const qs = params.toString();
   return fetchApi(token, `${API_URL}/api/ordenes${qs ? '?' + qs : ''}`);
 }
@@ -175,6 +180,31 @@ export async function cambiarPrioridad(
   return fetchApi(token, `${API_URL}/api/ordenes/${id}/prioridad`, {
     method: 'PATCH',
     body: JSON.stringify({ prioridad }),
+  });
+}
+
+/** SC-228: por qué se mueve la fecha de la visita. Mismo catálogo que el backend. */
+export const MOTIVOS_REAGENDAR = {
+  TECNICO_NO_PUEDE: 'Técnico no puede asistir',
+  CLIENTE_NO_PUEDE: 'Cliente no estará',
+  CLIENTE_AUSENTE: 'Cliente ausente',
+  OTRO: 'Otro',
+} as const;
+export type MotivoReagendar = keyof typeof MOTIVOS_REAGENDAR;
+
+/**
+ * SC-228: cambia la fecha programada. Desde cliente ausente la OT vuelve a
+ * ASIGNADA. `avisos_anulados` cuenta los avisos de mantención que se anularon
+ * porque eran para la fecha anterior.
+ */
+export async function reagendarOT(
+  token: string,
+  id: number,
+  dto: { fecha_programada: string; motivo: MotivoReagendar; comentario?: string },
+): Promise<OT & { avisos_anulados: number }> {
+  return fetchApi(token, `${API_URL}/api/ordenes/${id}/reagendar`, {
+    method: 'PATCH',
+    body: JSON.stringify(dto),
   });
 }
 

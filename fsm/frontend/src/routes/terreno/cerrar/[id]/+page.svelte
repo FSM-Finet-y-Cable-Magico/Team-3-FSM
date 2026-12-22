@@ -825,13 +825,16 @@
             {/if}
           </div>
 
-          <!-- Lo que el tecnico quiera dejarle dicho al jefe que aprueba. -->
+          <!-- Lo que el tecnico quiera dejarle dicho al jefe que aprueba. SC-260:
+               tambien lo leen los tecnicos que visiten despues al cliente, en el
+               historial de terreno, y el formulario lo dice antes de escribir. -->
           <div>
             <label class="block text-sm font-medium text-slate-700 mb-1" for="comentario-cierre">
               Comentarios del cierre (opcional)
             </label>
             <textarea
               id="comentario-cierre"
+              aria-describedby="aviso-comentario-cierre"
               bind:value={comentario}
               rows="3"
               maxlength={LARGO_MAX_COMENTARIO}
@@ -839,6 +842,9 @@
               class="w-full border border-slate-200 rounded-xl px-4 py-3 text-base
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
             ></textarea>
+            <p id="aviso-comentario-cierre" class="text-xs text-slate-500 mt-1">
+              Lo leerán el jefe técnico y los técnicos que visiten después a este cliente.
+            </p>
             <p class="text-xs text-slate-400 mt-1 text-right">
               {comentario.trim().length}/{LARGO_MAX_COMENTARIO}
             </p>

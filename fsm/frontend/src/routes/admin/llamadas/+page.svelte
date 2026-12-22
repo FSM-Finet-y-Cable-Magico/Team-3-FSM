@@ -1,7 +1,9 @@
 <script lang="ts">
   // CU-31: llamadas de cortesia post-OT. El jefe tecnico llama fuera del
   // sistema y anota el resultado. NO_CONFORME genera una reparacion ALTA;
-  // SIN_RESPUESTA agenda otro intento a las 2 horas, hasta tres.
+  // Se llama una sola vez: SIN_RESPUESTA cierra la llamada como "sin contacto".
+  // Solo las que quedaron sin respuesta con la regla anterior (3 intentos)
+  // muestran un proximo intento.
   import Alert from '$lib/components/Alert.svelte';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
@@ -51,7 +53,7 @@
         CONFORME: `OT #${p.id_ot}: cliente conforme.`,
         NO_CONFORME: `OT #${p.id_ot}: cliente no conforme. Se creó la reparación`,
         SIN_RESPUESTA: `OT #${p.id_ot}: sin respuesta. Se vuelve a llamar en 2 horas.`,
-        SIN_CONTACTO: `OT #${p.id_ot}: tercer intento sin respuesta. Conformidad no confirmada por falta de contacto.`,
+        SIN_CONTACTO: `OT #${p.id_ot}: sin respuesta. Conformidad no confirmada por falta de contacto.`,
       };
       aviso = { texto: textos[r.resultado] ?? r.resultado, id_ot_reparacion: r.id_ot_reparacion };
       noConforme = null;
@@ -106,7 +108,7 @@
             <th scope="col" class="px-3 py-2 text-left font-semibold">OT</th>
             <th scope="col" class="px-3 py-2 text-left font-semibold">A quién llamar</th>
             <th scope="col" class="px-3 py-2 text-left font-semibold">Completada</th>
-            <th scope="col" class="px-3 py-2 text-left font-semibold">Intentos</th>
+            <th scope="col" class="px-3 py-2 text-left font-semibold">Llamada</th>
             <th scope="col" class="px-3 py-2 text-left font-semibold">Resultado</th>
           </tr>
         </thead>
@@ -128,7 +130,7 @@
                 <span class="block text-xs text-slate-500">{p.tecnico ?? 'Sin técnico'}</span>
               </td>
               <td class="px-3 py-2 text-slate-700">
-                {p.intentos} de 3
+                {p.intentos === 0 ? 'Sin llamar' : 'Sin respuesta'}
                 {#if p.proximo_intento && !p.toca_llamar}
                   <span class="block text-xs text-slate-500">Próximo intento {fecha(p.proximo_intento)}</span>
                 {/if}
