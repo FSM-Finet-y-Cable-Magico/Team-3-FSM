@@ -1543,6 +1543,63 @@ test('MOD RF-32: la tarjeta de terreno muestra el nivel del cliente', async ({ p
   await expect(page.getByText('Riesgo AMARILLO')).toBeVisible();
 });
 
+// SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente.
+const ordenAnterior = (extra: Record<string, unknown> = {}) => ({
+  id_ot: 40, tipo_ot: 'REPARACION', estado: 'COMPLETADA', fecha_completada: '2026-11-03T18:30:00.000Z',
+  tecnico: 'Ana Díaz', categoria_falla: 'Sin señal', potencia_optica_dbm: -21.4, resuelto_remotamente: false,
+  observaciones: 'Cliente reporta cortes',
+  reparacion: { falla_reportada: 'Sin internet desde ayer', solucion_aplicada: 'cambio de conector', resultado: 'RESUELTO' },
+  equipos_instalados: [], equipos_retirados: [{ numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: true, diagnostico: 'Equipo quemado' }],
+  materiales: [{ nombre: 'Conector SC/APC', cantidad: 2 }], fotos: [], comentario: 'Quedó con buena señal',
+  ...extra,
+});
+
+test('SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente', async ({ page }) => {
+  await preparar(page);
+  const pedidos: string[] = [];
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => {
+    pedidos.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: [
+      ordenAnterior(),
+      ordenAnterior({ id_ot: 41, fecha_completada: '2026-09-10T15:00:00.000Z', reparacion: null, comentario: null, materiales: [], equipos_retirados: [] }),
+      ordenAnterior({ id_ot: 12, tipo_ot: 'INSTALACION', estado: 'PENDIENTE_APROBACION', fecha_completada: '2026-08-15T15:00:00.000Z', categoria_falla: null, reparacion: null,
+        equipos_retirados: [], equipos_instalados: [{ numero_serie: 'ZTE-NUEVA', accion: 'INSTALADO_EN_CLIENTE', con_dano: false, diagnostico: null }] }),
+    ] });
+  });
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  await expect(hoja).toBeVisible();
+  expect(pedidos).toEqual(['/api/ordenes/historial-cliente/1']);
+  await expect(hoja.getByText('Falla frecuente: Sin señal')).toBeVisible();
+  await expect(hoja.getByText('Espera aprobación')).toBeVisible();
+
+  const reparacion = hoja.getByRole('button', { name: /03-11-2026/ });
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'false');
+  await reparacion.click();
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'true');
+  await expect(hoja.getByText('cambio de conector')).toBeVisible();
+  await expect(hoja.getByText('Resuelto', { exact: true })).toBeVisible();
+  await expect(hoja.getByText(/ZTE-A1B2.*con daño/)).toBeVisible();
+  await expect(hoja.getByText('Conector SC/APC × 2')).toBeVisible();
+  await expect(hoja.getByText('Quedó con buena señal')).toBeVisible();
+
+  await reparacion.click();
+  await expect(hoja.getByText('cambio de conector')).toBeHidden();
+});
+
+test('SC-260: si el servidor niega el historial, el tecnico ve el motivo', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ status: 403, json: {
+    statusCode: 403, message: 'Solo puede ver el historial de clientes con una OT suya en curso',
+  } }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  await expect(page.getByText('Solo puede ver el historial de clientes con una OT suya en curso')).toBeVisible();
+});
+
 // CU-35: lista roja al crear la OT.
 async function prepararNuevaOt(page: Page, verificacion: unknown) {
   const creadas: any[] = [];
