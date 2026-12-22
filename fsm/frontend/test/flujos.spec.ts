@@ -336,6 +336,17 @@ test('el tecnico deja un comentario al cerrar y viaja recortado', async ({ page 
   expect(registro.cierres[0]).toMatchObject({ comentario_tecnico: 'El cliente pidio el router en el living' });
 });
 
+test('SC-260: el comentario del cierre avisa que lo leeran los tecnicos que vuelvan donde el cliente', async ({ page }) => {
+  await preparar(page); await login(page); await page.goto('/terreno/cerrar/1');
+  await page.locator('input[type=file]').setInputFiles(archivo);
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+
+  await expect(page.getByLabel('Comentarios del cierre (opcional)')).toHaveAccessibleDescription(
+    'Lo leerán el jefe técnico y los técnicos que visiten después a este cliente.',
+  );
+});
+
 test('sin comentario, el cierre no manda el campo', async ({ page }) => {
   const registro = await preparar(page); await login(page); await page.goto('/terreno/cerrar/1');
   await page.locator('input[type=file]').setInputFiles(archivo);
