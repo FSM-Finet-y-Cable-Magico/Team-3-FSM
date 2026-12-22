@@ -497,6 +497,29 @@ describe('API real: autenticación, permisos, evidencias y consultas', () => {
       await reagendar(4, 'JEFE_TECNICO', { ...valido(), comentario: 'x'.repeat(501) }).expect(400);
     });
   });
+  describe('Historial del cliente para el tecnico (SC-260)', () => {
+    const pedir = (ruta: string, rol: string) => request(app.getHttpServer())
+      .get('/api/ordenes/' + ruta).auth(token(rol), { type: 'bearer' });
+
+    it('el tecnico ya no usa historial-fallas, que trae la OT completa', async () => {
+      await pedir('historial-fallas/1', 'TECNICO').expect(403);
+    });
+    it('el jefe tecnico no usa la ruta del tecnico: ya tiene la ficha del cliente', async () => {
+      await pedir('historial-cliente/1', 'JEFE_TECNICO').expect(403);
+    });
+    it('sin una OT suya en curso con el cliente, 403', async () => {
+      prisma.orden_trabajo.count.mockResolvedValueOnce(0);
+      const res = await pedir('historial-cliente/1', 'TECNICO').expect(403);
+      expect(res.body.message).toBe('Solo puede ver el historial de clientes con una OT suya en curso');
+    });
+    it('con una OT suya en curso, lista las ordenes anteriores', async () => {
+      const res = await pedir('historial-cliente/1', 'TECNICO').expect(200);
+      expect(res.body).toEqual([]);
+    });
+    it('un id de cliente que no es numero es 400', async () => {
+      await pedir('historial-cliente/abc', 'TECNICO').expect(400);
+    });
+  });
   describe('Consumo mensual de materiales (SC-240)', () => {
     const consumo = (rol: string, mes?: string) => request(app.getHttpServer())
       .get('/api/reportes/materiales/mensual' + (mes ? '?mes=' + mes : '')).auth(token(rol), { type: 'bearer' });
