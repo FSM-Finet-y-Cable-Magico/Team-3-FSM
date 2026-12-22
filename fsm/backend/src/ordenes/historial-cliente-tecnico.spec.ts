@@ -42,6 +42,7 @@ const fila = (extra: Partial<FilaHistorial> = {}): FilaHistorial => ({
   },
   tecnico: { nombre_completo: 'Ana Díaz' },
   categoria_falla: { nombre: 'Sin señal' },
+  categoria_falla_otro: null,
   materiales: [{ cantidad: '2' as unknown as FilaHistorial['materiales'][number]['cantidad'], tipo_equipo: { nombre: 'Conector SC/APC' } }],
   fotos: [{ url_cloudinary: 'https://res.cloudinary.com/x/foto.jpg', formato: 'jpg' }],
   ...extra,
@@ -94,6 +95,11 @@ describe('SC-260 · aOrdenHistorial', () => {
     });
   });
 
+  it('una falla escrita como «Otro» se muestra con el texto que escribio el tecnico', () => {
+    const r = aOrdenHistorial(fila({ categoria_falla: null, categoria_falla_otro: 'Mordedura de roedor' }));
+    expect(r.categoria_falla).toBe('Mordedura de roedor');
+  });
+
   it('un cierre con forma vieja o rota no rompe la respuesta', () => {
     const r = aOrdenHistorial(
       fila({ cierre_equipos: { instalados: 'x', retirados: [{ accion: 'X' }], reparacion: { falla_reportada: 3 } } }),
@@ -134,7 +140,9 @@ describe('SC-260 · OrdenesService.historialClienteTecnico', () => {
       id_cliente: 5,
       id_empresa: 1,
       id_tecnico: 7,
-      estado: { notIn: ['COMPLETADA', 'PENDIENTE_APROBACION', 'CANCELADA'] },
+      // Lista de PERMITIDOS, no de excluidos: una OT que volvio a PENDIENTE
+      // conserva el id_tecnico y no debe seguir dando acceso.
+      estado: { in: ['ASIGNADA', 'EN_CURSO', 'PENDIENTE_CLIENTE_AUSENTE'] },
     });
     expect(findMany).not.toHaveBeenCalled();
   });

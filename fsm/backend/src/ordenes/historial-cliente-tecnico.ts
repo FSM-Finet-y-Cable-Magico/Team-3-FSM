@@ -20,10 +20,14 @@ export const LIMITE_HISTORIAL_CLIENTE = 20;
 export const ESTADOS_HISTORIAL_CLIENTE = ['COMPLETADA', 'PENDIENTE_APROBACION'];
 
 /**
- * El tecnico ve el historial solo si tiene con ese cliente una OT suya que
- * todavia no termina.
+ * El tecnico ve el historial solo si tiene con ese cliente una OT suya en uno
+ * de estos estados: los que la vista de terreno muestra como activos.
+ *
+ * Es una lista de PERMITIDOS a proposito. Con una de excluidos, una OT que
+ * vuelve de ASIGNADA a PENDIENTE --conserva el id_tecnico-- o cualquier estado
+ * nuevo darian acceso sin que nadie lo decida.
  */
-export const ESTADOS_TERMINADOS = ['COMPLETADA', 'PENDIENTE_APROBACION', 'CANCELADA'];
+export const ESTADOS_CON_ACCESO = ['ASIGNADA', 'EN_CURSO', 'PENDIENTE_CLIENTE_AUSENTE'];
 
 export const SELECT_HISTORIAL_CLIENTE = {
   id_ot: true,
@@ -36,6 +40,8 @@ export const SELECT_HISTORIAL_CLIENTE = {
   cierre_equipos: true,
   tecnico: { select: { nombre_completo: true } },
   categoria_falla: { select: { nombre: true } },
+  // Lo que escribio el tecnico cuando eligio "Otro": ahi no hay categoria.
+  categoria_falla_otro: true,
   materiales: { select: { cantidad: true, tipo_equipo: { select: { nombre: true } } } },
   fotos: { select: { url_cloudinary: true, formato: true } },
 } satisfies Prisma.orden_trabajoSelect;
@@ -105,7 +111,7 @@ export function aOrdenHistorial(ot: FilaHistorial): OrdenHistorial {
     estado: ot.estado,
     fecha_completada: ot.fecha_completada ? new Date(ot.fecha_completada).toISOString() : null,
     tecnico: ot.tecnico?.nombre_completo ?? null,
-    categoria_falla: ot.categoria_falla?.nombre ?? null,
+    categoria_falla: ot.categoria_falla?.nombre ?? ot.categoria_falla_otro ?? null,
     // Decimal: Prisma lo entrega como objeto o string, la pantalla espera numero.
     potencia_optica_dbm: ot.potencia_optica_dbm === null ? null : Number(ot.potencia_optica_dbm),
     resuelto_remotamente: ot.resuelto_remotamente,

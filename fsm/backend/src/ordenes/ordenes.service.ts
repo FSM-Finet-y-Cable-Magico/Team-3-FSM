@@ -38,7 +38,7 @@ import { ESTADO_PROGRAMADO } from '../notificaciones/avisos-mantencion.service.j
 import {
   aOrdenHistorial,
   ESTADOS_HISTORIAL_CLIENTE,
-  ESTADOS_TERMINADOS,
+  ESTADOS_CON_ACCESO,
   LIMITE_HISTORIAL_CLIENTE,
   SELECT_HISTORIAL_CLIENTE,
   type OrdenHistorial,
@@ -1576,7 +1576,7 @@ export class OrdenesService {
         id_cliente,
         id_empresa: user.id_empresa,
         id_tecnico: user.userId,
-        estado: { notIn: ESTADOS_TERMINADOS },
+        estado: { in: ESTADOS_CON_ACCESO },
       },
     });
     if (enCurso === 0) {

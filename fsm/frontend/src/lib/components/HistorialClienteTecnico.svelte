@@ -46,6 +46,9 @@
     f
       ? new Date(f).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Santiago' })
       : 'Sin fecha';
+  // Las listas de equipos se recorren por posicion y no por numero de serie:
+  // nada impide que un cierre traiga la misma serie dos veces, y una clave
+  // repetida hace que Svelte lance un error y la hoja deje de responder.
   const equipo = (e: EquipoHistorial) =>
     [e.numero_serie, e.con_dano ? 'con daño' : null, e.diagnostico].filter(Boolean).join(' · ');
 
@@ -129,13 +132,13 @@
             {#if o.equipos_instalados.length}
               <div>
                 <dt class="text-xs text-slate-500">Equipos instalados</dt>
-                {#each o.equipos_instalados as e (e.numero_serie)}<dd class="text-slate-800 font-mono text-xs">{equipo(e)}</dd>{/each}
+                {#each o.equipos_instalados as e, i (i)}<dd class="text-slate-800 font-mono text-xs">{equipo(e)}</dd>{/each}
               </div>
             {/if}
             {#if o.equipos_retirados.length}
               <div>
                 <dt class="text-xs text-slate-500">Equipos retirados</dt>
-                {#each o.equipos_retirados as e (e.numero_serie)}<dd class="text-slate-800 font-mono text-xs">{equipo(e)}</dd>{/each}
+                {#each o.equipos_retirados as e, i (i)}<dd class="text-slate-800 font-mono text-xs">{equipo(e)}</dd>{/each}
               </div>
             {/if}
             {#if o.materiales.length}

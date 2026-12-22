@@ -1589,6 +1589,24 @@ test('SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente',
   await expect(hoja.getByText('cambio de conector')).toBeHidden();
 });
 
+test('SC-260: una serie repetida en un cierre viejo no deja la hoja sin responder', async ({ page }) => {
+  await preparar(page);
+  const repetido = { numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: false, diagnostico: null };
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ json: [
+    ordenAnterior({ equipos_retirados: [repetido, repetido], equipos_instalados: [repetido, repetido] }),
+  ] }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  const orden = hoja.getByRole('button', { name: /03-11-2026/ });
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(4);
+  // Sigue respondiendo: se cierra y se vuelve a abrir.
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(0);
+});
+
 test('SC-260: si el servidor niega el historial, el tecnico ve el motivo', async ({ page }) => {
   await preparar(page);
   await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ status: 403, json: {
