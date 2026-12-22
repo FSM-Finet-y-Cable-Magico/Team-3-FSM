@@ -5,7 +5,8 @@ import { elegirEmpresa } from './empresa-activa.store';
 
 interface UsuarioPayload {
   userId: number;
-  nombre_usuario: string;
+  /** Para mostrar. Las cuentas del CRM pueden no tener nombre de usuario (SC-255). */
+  nombre: string;
   rol: string;
   id_empresa: number;
 }
@@ -23,14 +24,24 @@ function createAuthStore() {
     isAuthenticated: false,
   });
 
+  /**
+   * El contenido del token. `atob` entrega bytes, no texto: sin pasarlos por
+   * UTF-8, "José" se ve "JosÃ©". Y el JWT usa base64url, que `atob` no acepta.
+   */
+  function leerPayload(parte: string) {
+    const binario = atob(parte.replace(/-/g, '+').replace(/_/g, '/'));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(binario, (c) => c.charCodeAt(0))));
+  }
+
   function decodeJwt(token: string): UsuarioPayload | null {
     try {
       const parts = token.split('.');
       if (parts.length !== 3) return null;
-      const payload = JSON.parse(atob(parts[1]));
+      const payload = leerPayload(parts[1]);
       return {
         userId: payload.userId,
-        nombre_usuario: payload.nombre_usuario,
+        // Los tokens emitidos antes de SC-255 no traen el nombre completo.
+        nombre: payload.nombre_completo ?? payload.nombre_usuario ?? '',
         rol: payload.rol,
         id_empresa: payload.id_empresa,
       };
@@ -39,8 +50,8 @@ function createAuthStore() {
     }
   }
 
-  async function login(nombre_usuario: string, password: string): Promise<string> {
-    const response = await authApi.login(nombre_usuario, password);
+  async function login(identificador: string, password: string): Promise<string> {
+    const response = await authApi.login(identificador, password);
     const { token, rol, id_empresa, cambiar_password } = response;
 
     sessionStorage.setItem('fsm_token', token);
@@ -96,7 +107,7 @@ function createAuthStore() {
     try {
       const parts = token.split('.');
       if (parts.length === 3) {
-        const payload = JSON.parse(atob(parts[1]));
+        const payload = leerPayload(parts[1]);
         if (payload.exp) {
           const exp = payload.exp * 1000;
           if (Date.now() >= exp) {

@@ -13,7 +13,8 @@ export const HEADER_EMPRESA_ACTIVA = 'x-empresa-activa';
 
 interface PayloadJwt {
   userId: number;
-  nombre_usuario: string;
+  /** null en las cuentas del CRM que no lo tienen (SC-255). */
+  nombre_usuario: string | null;
   rol: string;
   id_empresa: number;
   /** SC-168. Los tokens emitidos antes no la traen: cuentan como 0. */

@@ -19,11 +19,12 @@ export interface CrearUsuarioDto {
   email?: string;
 }
 
-export async function login(nombre_usuario: string, password: string): Promise<LoginResponse> {
+/** `identificador`: el correo o el nombre de usuario (SC-255). */
+export async function login(identificador: string, password: string): Promise<LoginResponse> {
   const res = await fetch(`${API_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nombre_usuario, password }),
+    body: JSON.stringify({ nombre_usuario: identificador, password }),
   });
 
   if (res.status >= 400) {

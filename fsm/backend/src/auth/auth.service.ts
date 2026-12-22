@@ -26,6 +26,19 @@ import { limpiarRut, validarRut, variantesRut } from '../common/utils/rut.util.j
 export const MAX_INTENTOS_FALLIDOS = 5;
 export const MINUTOS_BLOQUEO = 15;
 
+/** Largo de `intento_fallido.rut_intentado`. Un correo admite hasta 120. */
+const MAX_IDENTIFICADOR_EN_HISTORIAL = 50;
+
+/**
+ * SC-255: se entra con el correo o con el nombre de usuario. Con `@` es un
+ * correo, igual que en Inventario; los nombres de usuario no lo llevan. El
+ * correo se busca en minusculas, que es como lo guardan el CRM y Terreno.
+ */
+export function criterioIdentificador(identificador: string) {
+  const limpio = identificador.trim();
+  return limpio.includes('@') ? { email: limpio.toLowerCase() } : { nombre_usuario: limpio };
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -38,7 +51,7 @@ export class AuthService {
 
   async login(dto: LoginDto, ip: string) {
     const usuario = await this.prisma.usuario.findUnique({
-      where: { nombre_usuario: dto.nombre_usuario },
+      where: criterioIdentificador(dto.nombre_usuario),
       // Unico punto que necesita el hash: se compara con bcrypt y no se retorna.
       omit: { password_hash: false },
     });
@@ -86,7 +99,7 @@ export class AuthService {
     }
 
     return {
-      ...(await this.emitirToken(usuario.id_usuario, usuario.nombre_usuario)),
+      ...(await this.emitirToken(usuario)),
       // Cualquiera de las dos marcas: la nuestra o la de los otros grupos.
       cambiar_password: usuario.es_password_temporal || usuario.debe_cambiar_password === true,
     };
@@ -98,7 +111,8 @@ export class AuthService {
    * regla esta en acceso-terreno.ts, y es la misma que se aplica en cada
    * peticion. El codigo del perfil es el que leen los decoradores `@Roles`.
    */
-  private async emitirToken(id_usuario: number, nombre_usuario: string | null) {
+  private async emitirToken(usuario: { id_usuario: number; nombre_usuario: string | null; nombre_completo: string }) {
+    const { id_usuario, nombre_usuario, nombre_completo } = usuario;
     const acceso = await this.acceso.resolver(id_usuario);
     if (!acceso.permitido) {
       if (acceso.motivo === 'ERROR_LECTURA') {
@@ -115,6 +129,9 @@ export class AuthService {
     const payload = {
       userId: id_usuario,
       nombre_usuario,
+      // Es lo que muestra la Vista: las cuentas del CRM pueden no tener nombre
+      // de usuario (SC-255).
+      nombre_completo,
       rol: acceso.perfil,
       id_empresa: acceso.id_empresa,
       version_sesion: acceso.version_sesion,
@@ -208,7 +225,7 @@ export class AuthService {
           enlace_acceso_hash: null,
           enlace_acceso_vence: null,
         },
-        select: { id_usuario: true, nombre_usuario: true },
+        select: { id_usuario: true, nombre_usuario: true, nombre_completo: true },
       });
 
       // SQL y no `increment`: en la base global la columna admite nulos, y
@@ -231,7 +248,7 @@ export class AuthService {
       return actualizado;
     });
 
-    return { ...(await this.emitirToken(userId, usuario.nombre_usuario)), cambiar_password: false };
+    return { ...(await this.emitirToken(usuario)), cambiar_password: false };
   }
 
   async crearUsuario(dto: CrearUsuarioDto, creadorId: number) {
@@ -401,7 +418,9 @@ export class AuthService {
         data: {
           id_empresa,
           ip_address: ip,
-          rut_intentado,
+          // Recortado: un correo mas largo que la columna haria fallar la
+          // escritura y se perderia el intento completo.
+          rut_intentado: rut_intentado.trim().slice(0, MAX_IDENTIFICADOR_EN_HISTORIAL),
         },
       });
     } catch (error) {
