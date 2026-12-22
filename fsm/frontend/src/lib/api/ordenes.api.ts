@@ -127,6 +127,9 @@ export async function listarOT(
      * FiNet, no el reloj del dispositivo.
      */
     mi_dia?: boolean;
+    /** SC-255: las OT activas de un tecnico. Los estados los decide el Controlador. */
+    id_tecnico?: number;
+    activas?: boolean;
   },
 ): Promise<{ data: OT[]; total: number; page: number; limit: number }> {
   const params = new URLSearchParams();
@@ -136,6 +139,8 @@ export async function listarOT(
   if (filtros?.page) params.set('page', String(filtros.page));
   if (filtros?.limit) params.set('limit', String(filtros.limit));
   if (filtros?.mi_dia) params.set('mi_dia', 'true');
+  if (filtros?.id_tecnico) params.set('id_tecnico', String(filtros.id_tecnico));
+  if (filtros?.activas) params.set('activas', 'true');
   const qs = params.toString();
   return fetchApi(token, `${API_URL}/api/ordenes${qs ? '?' + qs : ''}`);
 }

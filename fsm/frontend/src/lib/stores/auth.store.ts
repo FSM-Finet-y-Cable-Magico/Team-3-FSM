@@ -16,6 +16,23 @@ interface AuthState {
   isAuthenticated: boolean;
 }
 
+/**
+ * La pantalla de /admin que se pidio sin sesion. La sesion es por pestaña, asi
+ * que un enlace desde otro sistema (el CRM, SC-255) siempre pasa por el login:
+ * sin esto se perdia y la persona terminaba en el dashboard.
+ */
+const CLAVE_DESTINO = 'fsm_destino';
+
+export function recordarDestino(ruta: string) {
+  sessionStorage.setItem(CLAVE_DESTINO, ruta);
+}
+
+function tomarDestino(): string | null {
+  const ruta = sessionStorage.getItem(CLAVE_DESTINO);
+  sessionStorage.removeItem(CLAVE_DESTINO);
+  return ruta?.startsWith('/admin/') ? ruta : null;
+}
+
 function createAuthStore() {
   const { subscribe, set, update } = writable<AuthState>({
     token: null,
@@ -53,6 +70,7 @@ function createAuthStore() {
       isAuthenticated: true,
     });
 
+    const destino = tomarDestino();
     if (cambiar_password) {
       return '/cambiar-password';
     }
@@ -63,7 +81,7 @@ function createAuthStore() {
     if (rol === 'TECNICO') {
       return '/terreno';
     }
-    return '/admin/dashboard';
+    return destino ?? '/admin/dashboard';
   }
 
   function logout() {

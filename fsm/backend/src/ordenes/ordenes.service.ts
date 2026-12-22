@@ -76,6 +76,7 @@ import type { UsuarioAutenticado } from '../common/types/usuario-autenticado.js'
 import { DashboardGateway } from '../dashboard/dashboard.gateway.js';
 import { nombresEnBase, ROL } from '../auth/roles.constants.js';
 import { conDireccionResuelta } from './direccion-ot.js';
+import { ESTADOS_OT_ACTIVAS } from './ot-activas.js';
 
 /**
  * MOD RF-04: el cierre del tecnico deja la OT esperando que el jefe tecnico o
@@ -335,6 +336,8 @@ export class OrdenesService {
       tipo_ot?: string;
       prioridad?: string;
       id_tecnico?: number;
+      /** SC-255: solo los estados de ESTADOS_OT_ACTIVAS. */
+      activas?: boolean;
       fecha_desde?: string;
       fecha_hasta?: string;
       // Rango del dia de operacion, ya resuelto a instantes por el controlador
@@ -366,6 +369,7 @@ export class OrdenesService {
     } else if (filtros.estado) {
       condiciones.push(Prisma.sql`estado = ${filtros.estado}`);
     }
+    if (filtros.activas) condiciones.push(Prisma.sql`estado IN (${Prisma.join([...ESTADOS_OT_ACTIVAS])})`);
     if (filtros.tipo_ot) condiciones.push(Prisma.sql`tipo_ot = ${filtros.tipo_ot}`);
     if (filtros.prioridad) condiciones.push(Prisma.sql`prioridad = ${filtros.prioridad}`);
     if (filtros.id_tecnico) condiciones.push(Prisma.sql`id_tecnico = ${filtros.id_tecnico}`);
