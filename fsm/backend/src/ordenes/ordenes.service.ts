@@ -35,6 +35,14 @@ import { RegistrarLlamadaDto } from './dto/registrar-llamada.dto.js';
 import { ReagendarOtDto } from './dto/reagendar-ot.dto.js';
 import { ACCION_REAGENDAR, ESTADOS_REAGENDABLES, observacionReagendamiento } from './reagendar-ot.js';
 import { ESTADO_PROGRAMADO } from '../notificaciones/avisos-mantencion.service.js';
+import {
+  aOrdenHistorial,
+  ESTADOS_HISTORIAL_CLIENTE,
+  ESTADOS_CON_ACCESO,
+  LIMITE_HISTORIAL_CLIENTE,
+  SELECT_HISTORIAL_CLIENTE,
+  type OrdenHistorial,
+} from './historial-cliente-tecnico.js';
 
 /**
  * CU-31: resultados de la llamada de cortesia. Entran en
@@ -1554,6 +1562,37 @@ export class OrdenesService {
     } catch (e) {
       this.logger.error(`fan-out del cierre ${id_ot}: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * SC-260: las ordenes anteriores del cliente, para el tecnico en terreno.
+   * Solo si tiene con ese cliente una OT suya que todavia no termina; si no, ni
+   * se lee el historial. Un cliente de otra empresa da el mismo 403, para no
+   * revelar que existe.
+   */
+  async historialClienteTecnico(id_cliente: number, user: UsuarioAutenticado): Promise<OrdenHistorial[]> {
+    const enCurso = await this.prisma.orden_trabajo.count({
+      where: {
+        id_cliente,
+        id_empresa: user.id_empresa,
+        id_tecnico: user.userId,
+        estado: { in: ESTADOS_CON_ACCESO },
+      },
+    });
+    if (enCurso === 0) {
+      throw new ForbiddenException('Solo puede ver el historial de clientes con una OT suya en curso');
+    }
+
+    const ots = await this.prisma.orden_trabajo.findMany({
+      where: { id_cliente, id_empresa: user.id_empresa, estado: { in: ESTADOS_HISTORIAL_CLIENTE } },
+      orderBy: [{ fecha_completada: 'desc' }, { id_ot: 'desc' }],
+      take: LIMITE_HISTORIAL_CLIENTE,
+      select: {
+        ...SELECT_HISTORIAL_CLIENTE,
+        fotos: { ...SELECT_HISTORIAL_CLIENTE.fotos, take: MAX_EVIDENCIAS_DETALLE },
+      },
+    });
+    return ots.map(aOrdenHistorial);
   }
 
   async historialFallas(id_cliente: number, id_empresa: number) {

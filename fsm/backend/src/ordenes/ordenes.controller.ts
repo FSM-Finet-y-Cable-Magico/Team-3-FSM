@@ -5,6 +5,7 @@ import {
   Patch,
   Body,
   Param,
+  ParseIntPipe,
   Query,
   UseFilters,
   UseInterceptors,
@@ -86,10 +87,20 @@ export class OrdenesController {
     return this.ordenesService.listarTecnicos(user.id_empresa);
   }
 
-  @Roles('ADMIN', 'JEFE_TECNICO', 'TECNICO')
+  // SC-260: sin TECNICO. Devuelve la OT completa, con el ticket y la llamada
+  // de cortesia, y de cualquier cliente de la empresa: es para la ficha del
+  // administrador. El tecnico usa `historial-cliente`, recortado.
+  @Roles('ADMIN', 'JEFE_TECNICO')
   @Get('historial-fallas/:id_cliente')
   historialFallas(@Param('id_cliente') idCliente: string, @CurrentUser() user: UsuarioAutenticado) {
     return this.ordenesService.historialFallas(+idCliente, user.id_empresa);
+  }
+
+  /** SC-260: ordenes anteriores del cliente, de solo lectura y recortadas. */
+  @Roles('TECNICO')
+  @Get('historial-cliente/:id_cliente')
+  historialClienteTecnico(@Param('id_cliente', ParseIntPipe) idCliente: number, @CurrentUser() user: UsuarioAutenticado) {
+    return this.ordenesService.historialClienteTecnico(idCliente, user);
   }
 
   @Roles('ADMIN', 'JEFE_TECNICO', 'TECNICO')

@@ -336,6 +336,17 @@ test('el tecnico deja un comentario al cerrar y viaja recortado', async ({ page 
   expect(registro.cierres[0]).toMatchObject({ comentario_tecnico: 'El cliente pidio el router en el living' });
 });
 
+test('SC-260: el comentario del cierre avisa que lo leeran los tecnicos que vuelvan donde el cliente', async ({ page }) => {
+  await preparar(page); await login(page); await page.goto('/terreno/cerrar/1');
+  await page.locator('input[type=file]').setInputFiles(archivo);
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+
+  await expect(page.getByLabel('Comentarios del cierre (opcional)')).toHaveAccessibleDescription(
+    'Lo leerán el jefe técnico y los técnicos que visiten después a este cliente.',
+  );
+});
+
 test('sin comentario, el cierre no manda el campo', async ({ page }) => {
   const registro = await preparar(page); await login(page); await page.goto('/terreno/cerrar/1');
   await page.locator('input[type=file]').setInputFiles(archivo);
@@ -1607,6 +1618,81 @@ test('MOD RF-32: la tarjeta de terreno muestra el nivel del cliente', async ({ p
     route.fulfill({ json: { data: [{ ...ot, estado: 'ASIGNADA', cliente: { ...cliente, lista_negra: [{ nivel: 'AMARILLO' }] } }], page: 1, limit: 20, total: 1 } }));
   await login(page);
   await expect(page.getByText('Riesgo AMARILLO')).toBeVisible();
+});
+
+// SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente.
+const ordenAnterior = (extra: Record<string, unknown> = {}) => ({
+  id_ot: 40, tipo_ot: 'REPARACION', estado: 'COMPLETADA', fecha_completada: '2026-11-03T18:30:00.000Z',
+  tecnico: 'Ana Díaz', categoria_falla: 'Sin señal', potencia_optica_dbm: -21.4, resuelto_remotamente: false,
+  observaciones: 'Cliente reporta cortes',
+  reparacion: { falla_reportada: 'Sin internet desde ayer', solucion_aplicada: 'cambio de conector', resultado: 'RESUELTO' },
+  equipos_instalados: [], equipos_retirados: [{ numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: true, diagnostico: 'Equipo quemado' }],
+  materiales: [{ nombre: 'Conector SC/APC', cantidad: 2 }], fotos: [], comentario: 'Quedó con buena señal',
+  ...extra,
+});
+
+test('SC-260: el tecnico abre el detalle de las ordenes anteriores del cliente', async ({ page }) => {
+  await preparar(page);
+  const pedidos: string[] = [];
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => {
+    pedidos.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: [
+      ordenAnterior(),
+      ordenAnterior({ id_ot: 41, fecha_completada: '2026-09-10T15:00:00.000Z', reparacion: null, comentario: null, materiales: [], equipos_retirados: [] }),
+      ordenAnterior({ id_ot: 12, tipo_ot: 'INSTALACION', estado: 'PENDIENTE_APROBACION', fecha_completada: '2026-08-15T15:00:00.000Z', categoria_falla: null, reparacion: null,
+        equipos_retirados: [], equipos_instalados: [{ numero_serie: 'ZTE-NUEVA', accion: 'INSTALADO_EN_CLIENTE', con_dano: false, diagnostico: null }] }),
+    ] });
+  });
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  await expect(hoja).toBeVisible();
+  expect(pedidos).toEqual(['/api/ordenes/historial-cliente/1']);
+  await expect(hoja.getByText('Falla frecuente: Sin señal')).toBeVisible();
+  await expect(hoja.getByText('Espera aprobación')).toBeVisible();
+
+  const reparacion = hoja.getByRole('button', { name: /03-11-2026/ });
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'false');
+  await reparacion.click();
+  await expect(reparacion).toHaveAttribute('aria-expanded', 'true');
+  await expect(hoja.getByText('cambio de conector')).toBeVisible();
+  await expect(hoja.getByText('Resuelto', { exact: true })).toBeVisible();
+  await expect(hoja.getByText(/ZTE-A1B2.*con daño/)).toBeVisible();
+  await expect(hoja.getByText('Conector SC/APC × 2')).toBeVisible();
+  await expect(hoja.getByText('Quedó con buena señal')).toBeVisible();
+
+  await reparacion.click();
+  await expect(hoja.getByText('cambio de conector')).toBeHidden();
+});
+
+test('SC-260: una serie repetida en un cierre viejo no deja la hoja sin responder', async ({ page }) => {
+  await preparar(page);
+  const repetido = { numero_serie: 'ZTE-A1B2', accion: 'RETIRADO_PARA_DIAGNOSTICO', con_dano: false, diagnostico: null };
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ json: [
+    ordenAnterior({ equipos_retirados: [repetido, repetido], equipos_instalados: [repetido, repetido] }),
+  ] }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  const hoja = page.getByRole('dialog', { name: 'Historial del cliente' });
+  const orden = hoja.getByRole('button', { name: /03-11-2026/ });
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(4);
+  // Sigue respondiendo: se cierra y se vuelve a abrir.
+  await orden.click();
+  await expect(hoja.getByText('ZTE-A1B2')).toHaveCount(0);
+});
+
+test('SC-260: si el servidor niega el historial, el tecnico ve el motivo', async ({ page }) => {
+  await preparar(page);
+  await page.route(/\/api\/ordenes\/historial-cliente\/\d+$/, route => route.fulfill({ status: 403, json: {
+    statusCode: 403, message: 'Solo puede ver el historial de clientes con una OT suya en curso',
+  } }));
+  await login(page);
+
+  await page.getByRole('button', { name: 'Ver historial del cliente' }).click();
+  await expect(page.getByText('Solo puede ver el historial de clientes con una OT suya en curso')).toBeVisible();
 });
 
 // CU-35: lista roja al crear la OT.
