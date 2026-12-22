@@ -65,7 +65,7 @@
     }
 
     token = state.token ?? '';
-    nombreTecnico = state.usuario?.nombre_usuario ?? '';
+    nombreTecnico = state.usuario?.nombre ?? '';
     cargarOTs();
   });
 

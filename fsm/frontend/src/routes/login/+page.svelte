@@ -6,7 +6,7 @@
   import { get } from 'svelte/store';
   import { authStore } from '$lib/stores/auth.store';
 
-  let nombre_usuario = $state('');
+  let identificador = $state('');
   let password = $state('');
   let showPassword = $state(false);
   let errorMsg = $state('');
@@ -27,8 +27,8 @@
     e.preventDefault();
     errorMsg = '';
 
-    if (!nombre_usuario.trim()) {
-      errorMsg = 'El nombre de usuario es obligatorio';
+    if (!identificador.trim()) {
+      errorMsg = 'El correo o nombre de usuario es obligatorio';
       return;
     }
     if (!password.trim()) {
@@ -38,7 +38,7 @@
 
     isLoading = true;
     try {
-      const ruta = await authStore.login(nombre_usuario, password);
+      const ruta = await authStore.login(identificador.trim(), password);
       goto(ruta);
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : 'Error al iniciar sesión';
@@ -81,14 +81,16 @@
 
         <div>
           <label for="nombre_usuario" class="block text-sm font-medium text-slate-700 mb-1.5">
-            Usuario
+            Correo o usuario
           </label>
           <input
             id="nombre_usuario"
             type="text"
             name="nombre_usuario"
-            bind:value={nombre_usuario}
-            placeholder="nombre.usuario"
+            bind:value={identificador}
+            placeholder="nombre@correo.cl"
+            autocapitalize="none"
+            spellcheck="false"
             autocomplete="username"
             required
             class="login-input"

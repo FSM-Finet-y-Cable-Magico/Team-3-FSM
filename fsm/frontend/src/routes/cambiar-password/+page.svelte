@@ -70,10 +70,11 @@
 
     isLoading = true;
     try {
-      await authApi.cambiarPassword(auth.token, nueva_password, confirmar_password);
+      const respuesta = await authApi.cambiarPassword(auth.token, nueva_password, confirmar_password);
+      authStore.reemplazarToken(respuesta.token);
       successMsg = 'Contraseña cambiada correctamente';
 
-      if (auth.usuario?.rol === 'TECNICO') {
+      if (respuesta.rol === 'TECNICO') {
         programar(() => goto('/terreno'), 500);
       } else {
         programar(() => goto('/admin/dashboard'), 500);

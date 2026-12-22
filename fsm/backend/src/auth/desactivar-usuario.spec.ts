@@ -4,9 +4,13 @@ import { BadRequestException, NotFoundException, UnauthorizedException } from '@
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service.js';
+import { AccesoTerrenoService } from './acceso-terreno.js';
 import { AuthController } from './auth.controller.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+/** Acceso que entrega la regla de SC-168; aca no es lo que se prueba. */
+const ACCESO_TECNICO = { permitido: true, perfil: 'TECNICO', id_empresa: 1, version_sesion: 0, origen: 'HEREDADA' } as const;
 
 /**
  * CU-43, desactivar una cuenta de usuario. `usuario.activo` ya existia y el
@@ -28,6 +32,7 @@ describe('CU-43: desactivar y reactivar una cuenta', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: AccesoTerrenoService, useValue: { resolver: async () => ACCESO_TECNICO } },
         { provide: JwtService, useValue: {} },
         {
           provide: PrismaService,
@@ -109,19 +114,26 @@ describe('CU-43: desactivar y reactivar una cuenta', () => {
 });
 
 describe('CU-43: un token de una cuenta desactivada deja de servir', () => {
-  const findUnique = jest.fn(async (_a: any): Promise<any> => ({ activo: true }));
+  const vigente = {
+    id_usuario: 14, nombre_usuario: 'p', id_empresa: 1, activo: true, fecha_eliminacion: null,
+    acceso_pendiente: false, version_sesion: 0, roles: [{ rol: { nombre_rol: 'TECNICO' } }], gestion_accesos: null,
+  };
+  const findUnique = jest.fn(async (_a: any): Promise<any> => vigente);
+  const prisma = { usuario: { findUnique }, empresa: { findUnique: jest.fn() } } as unknown as PrismaService;
+  // SC-168: la cuenta se lee con la regla unica de acceso, la real.
   const strategy = new JwtStrategy(
     { get: () => 'secreto' } as unknown as ConfigService,
-    { usuario: { findUnique }, empresa: { findUnique: jest.fn() } } as unknown as PrismaService,
+    prisma,
+    new AccesoTerrenoService(prisma),
   );
   const payload = { userId: 14, nombre_usuario: 'p', rol: 'TECNICO', id_empresa: 1 };
 
   it('una cuenta activa pasa', async () => {
     await expect(strategy.validate({ headers: {} }, payload)).resolves.toMatchObject({ userId: 14 });
-    expect(findUnique).toHaveBeenCalledWith({ where: { id_usuario: 14 }, select: { activo: true, fecha_eliminacion: true } });
+    expect(findUnique.mock.calls[0][0]).toMatchObject({ where: { id_usuario: 14 } });
   });
 
-  it.each([{ activo: false }, null])('una cuenta desactivada o borrada es 401 (%p)', async (fila) => {
+  it.each([{ ...vigente, activo: false }, null])('una cuenta desactivada o borrada es 401 (%p)', async (fila) => {
     findUnique.mockResolvedValueOnce(fila);
     await expect(strategy.validate({ headers: {} }, payload)).rejects.toBeInstanceOf(UnauthorizedException);
   });

@@ -12,6 +12,23 @@ import { CLOUDINARY_CLIENT } from '../src/cloudinary/cloudinary.service.js';
 import { FAN_OUT_CIERRE } from '../src/ordenes/fan-out/fan-out-cierre.js';
 import { Prisma } from '../generated/prisma/client.js';
 
+/**
+ * SC-168: la estrategia JWT ya no cree el rol ni la empresa del token; los lee
+ * de la cuenta en cada peticion. Aca la cuenta es la del ultimo token firmado
+ * con `token(...)`: las peticiones de estas pruebas salen de a una, asi que
+ * cada una encuentra la cuenta de su token.
+ */
+let cuentaDelToken = { rol: 'TECNICO', id_empresa: 1 };
+const firmarComo = (jwt: JwtService, rol: string, id_empresa: number) => {
+  cuentaDelToken = { rol, id_empresa };
+  return jwt.sign({ userId: 7, rol, id_empresa });
+};
+const leerCuenta = async () => ({
+  id_usuario: 7, nombre_usuario: 'prueba.usuario', id_empresa: cuentaDelToken.id_empresa,
+  activo: true, fecha_eliminacion: null, acceso_pendiente: false, version_sesion: 0,
+  roles: [{ rol: { nombre_rol: cuentaDelToken.rol } }], gestion_accesos: null,
+});
+
 // Evolución del arnés de #43/#42: los guards, DTO, servicios de OT/clientes y
 // el cliente Prisma generado son reales. Solo se sustituyen persistencia,
 // autenticación de credenciales y transporte del SDK (nunca la autorización).
@@ -104,8 +121,8 @@ const prisma = {
   // RF-53: la ficha trae la zona desde la ONT o la caja del puerto.
   registro_ont: { findFirst: jest.fn(async () => null) },
   puerto_nap: { findFirst: jest.fn(async () => null) },
-  // CU-43: la estrategia JWT rechaza el token de una cuenta desactivada.
-  usuario: { findUnique: jest.fn(async () => ({ activo: true })) },
+  // CU-43 y SC-168: la estrategia JWT lee la cuenta en cada peticion.
+  usuario: { findUnique: jest.fn(leerCuenta) },
   // CU-33: la estrategia JWT valida que la empresa activa del ADMIN exista.
   empresa: {
     findUnique: jest.fn(async ({ where }: Prisma.empresaFindUniqueArgs) =>
@@ -174,7 +191,7 @@ describe('API real: autenticación, permisos, evidencias y consultas', () => {
   let app: INestApplication;
   let appConCloud: INestApplication;
   let jwt: JwtService;
-  const token = (rol = 'TECNICO', id_empresa = 1) => jwt.sign({ userId: 7, rol, id_empresa });
+  const token = (rol = 'TECNICO', id_empresa = 1) => firmarComo(jwt, rol, id_empresa);
   const get = (id: number, rol = 'TECNICO', empresa = 1) => request(app.getHttpServer())
     .get('/api/ordenes/' + id).auth(token(rol, empresa), { type: 'bearer' });
   const foto = (id: number, rol = 'TECNICO') => request(app.getHttpServer())

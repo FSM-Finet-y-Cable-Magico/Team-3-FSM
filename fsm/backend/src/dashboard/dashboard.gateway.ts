@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { GatewayAutenticado } from '../common/websocket/gateway-autenticado.js';
+import { AccesoTerrenoService } from '../auth/acceso-terreno.js';
 
 /**
  * Actualizaciones del dashboard en vivo (RF-57).
@@ -24,8 +25,8 @@ export class DashboardGateway extends GatewayAutenticado implements OnGatewayIni
   protected readonly logger = new Logger(DashboardGateway.name);
   protected readonly evento = 'dashboard_update';
 
-  constructor(jwtService: JwtService, configService: ConfigService) {
-    super(jwtService, configService);
+  constructor(jwtService: JwtService, configService: ConfigService, acceso: AccesoTerrenoService) {
+    super(jwtService, configService, acceso);
   }
 
   afterInit() {
@@ -34,6 +35,6 @@ export class DashboardGateway extends GatewayAutenticado implements OnGatewayIni
 
   @SubscribeMessage('join_empresa')
   handleJoinEmpresa(client: Socket) {
-    this.unirAEmpresa(client);
+    return this.unirAEmpresa(client);
   }
 }

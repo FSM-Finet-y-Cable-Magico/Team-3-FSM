@@ -7,7 +7,7 @@
   import SelectorEmpresa from '$lib/components/SelectorEmpresa.svelte';
 
   let isAuthenticated = $state(false);
-  let usuario: { nombre_usuario: string; rol: string; id_empresa: number } | null = $state(null);
+  let usuario: { nombre: string; rol: string; id_empresa: number } | null = $state(null);
   let token = $state('');
   let menuMovil = $state(false);
 
@@ -208,7 +208,7 @@
           <SelectorEmpresa {token} idEmpresaPropia={usuario.id_empresa} />
         {/if}
         <div class="px-1 pb-2">
-          <p class="text-white text-sm font-medium truncate">{usuario.nombre_usuario}</p>
+          <p class="text-white text-sm font-medium truncate">{usuario.nombre}</p>
           <span class="inline-flex items-center mt-0.5 px-2 py-0.5 rounded-full text-xs font-semibold
                        {rolColor[usuario.rol] ?? 'bg-gray-100 text-gray-700'}">
             {usuario.rol}

@@ -21,6 +21,7 @@ model empresa {
   umbral_desconexion_min Int?    @db.SmallInt
 
   usuarios                usuario[]
+  accesos_modulo          g8_usuario_acceso_modulo[]
   clientes                cliente[]
   ordenes                 orden_trabajo[]
   tipos_equipo            tipo_equipo[]
@@ -65,8 +66,26 @@ model usuario {
   rut                   String?   @db.VarChar(12)
   debe_cambiar_password Boolean?  @default(false)
   fecha_eliminacion     DateTime? @db.Timestamptz(6)
+  // SC-168 (contrato de cuentas con el CRM). Columnas que la base global ya
+  // tiene o que agrega la migracion del CRM; las escribe tambien el CRM.
+  //  - `version_sesion`: sube cuando la cuenta cambia de clave o de accesos.
+  //    Va en el JWT y se compara en cada peticion: un token con otra version
+  //    ya no sirve, en ninguna aplicacion.
+  //  - `acceso_pendiente`: cuenta invitada que aun no acepta. No entra ni se
+  //    le asignan OT.
+  //  - `intentos_fallidos` y `bloqueado_hasta`: bloqueo del login compartido
+  //    entre aplicaciones (`intento_fallido` queda solo como historial).
+  //  - `enlace_acceso_*`: enlace de invitacion o recuperacion del CRM. Al
+  //    cambiar la clave se anula.
+  version_sesion        Int?      @default(0)
+  acceso_pendiente      Boolean   @default(false)
+  intentos_fallidos     Int?      @default(0)
+  bloqueado_hasta       DateTime? @db.Timestamptz(6)
+  enlace_acceso_hash    String?   @db.VarChar(64)
+  enlace_acceso_vence   DateTime? @db.Timestamptz(6)
 
   empresa              empresa?                  @relation(fields: [id_empresa], references: [id_empresa])
+  gestion_accesos      g8_usuario_gestion_accesos?
   roles                usuario_rol[]
   log_auditoria        log_auditoria[]
   tickets_asignados    ticket[]
@@ -84,6 +103,31 @@ model usuario {
 
   // C6 (#19). Listado de usuarios y de tecnicos, siempre acotados por empresa.
   @@index([id_empresa])
+}
+
+/// SC-168. Tablas del CRM (G8): el FSM solo las LEE. Que exista la fila de
+/// gestion decide como se interpreta la cuenta: si existe, vale solo su
+/// concesion TERRENO; si no, es una cuenta heredada y se usan sus roles
+/// globales. Ver src/auth/acceso-terreno.ts.
+model g8_usuario_gestion_accesos {
+  id_usuario Int                        @id
+  /// Control de formularios del CRM. No es la version de sesion del JWT.
+  version    Int                        @default(1)
+  usuario    usuario                    @relation(fields: [id_usuario], references: [id_usuario], onDelete: NoAction, onUpdate: NoAction)
+  accesos    g8_usuario_acceso_modulo[]
+}
+
+/// SC-168. Una concesion por modulo; el FSM filtra `modulo = 'TERRENO'`, con
+/// perfil ADMIN, JEFE_TECNICO o TECNICO e `id_empresa` = empresa base.
+model g8_usuario_acceso_modulo {
+  id_usuario Int
+  modulo     String                     @db.VarChar(20)
+  perfil     String                     @db.VarChar(40)
+  id_empresa Int?
+  gestion    g8_usuario_gestion_accesos @relation(fields: [id_usuario], references: [id_usuario], onDelete: NoAction, onUpdate: NoAction)
+  empresa    empresa?                   @relation(fields: [id_empresa], references: [id_empresa], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([id_usuario, modulo])
 }
 
 model rol {

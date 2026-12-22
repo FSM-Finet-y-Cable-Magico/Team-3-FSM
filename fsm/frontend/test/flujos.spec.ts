@@ -152,7 +152,7 @@ async function preparar(page: Page) {
   });
   return registro;
 }
-async function login(page: Page, rol = 'tecnico') {
+async function login(page: Page, rol = 'tecnico', identificador = rol + '.prueba') {
   await page.goto('/login');
   // El HTML llega antes de que Svelte hidrate el formulario. Esperar una
   // interacción real evita que el navegador haga un submit nativo prematuro.
@@ -160,7 +160,7 @@ async function login(page: Page, rol = 'tecnico') {
     await page.getByRole('button', { name: 'Mostrar contraseña' }).click();
     await expect(page.getByRole('button', { name: 'Ocultar contraseña' })).toBeVisible({ timeout: 500 });
   }).toPass({ timeout: 10000 });
-  await page.getByLabel('Usuario', { exact: true }).fill(rol + '.prueba');
+  await page.getByLabel('Correo o usuario', { exact: true }).fill(identificador);
   await page.getByLabel('Contraseña', { exact: true }).fill('PruebaLocal123!');
   await page.getByRole('button', { name: 'Ingresar al Sistema' }).click();
   await expect(page).toHaveURL(rol === 'tecnico' ? /\/terreno$/ : /\/dashboard$/);
@@ -2307,6 +2307,21 @@ test('MOD RF-04: el tecnico ve en su tarjeta por que le rechazaron el cierre', a
   }], page: 1, limit: 20, total: 1 } }));
   await login(page);
   await expect(page.getByText('Cierre rechazado: Falta la foto de la roseta')).toBeVisible();
+});
+
+test('SC-255: se entra con el correo y se muestra el nombre, aunque no haya nombre de usuario', async ({ page }) => {
+  await preparar(page);
+  let enviado: unknown;
+  await page.route('http://127.0.0.1:3000/api/auth/login', route => {
+    enviado = route.request().postDataJSON();
+    const payload = { rol: 'TECNICO', id_empresa: 1, userId: 8, nombre_usuario: null, nombre_completo: 'José Muñoz', exp: Math.floor(Date.now()/1000) + 3600 };
+    // base64url, como un JWT de verdad.
+    const token = ['e30', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'prueba'].join('.');
+    return route.fulfill({ json: { token, rol: 'TECNICO', id_empresa: 1, cambiar_password: false } });
+  });
+  await login(page, 'tecnico', ' jose@finet.cl ');
+  expect(enviado).toMatchObject({ nombre_usuario: 'jose@finet.cl' });
+  await expect(page.getByText('José Muñoz')).toBeVisible();
 });
 
 test.describe('SC-228: reagendar la fecha de una OT', () => {
