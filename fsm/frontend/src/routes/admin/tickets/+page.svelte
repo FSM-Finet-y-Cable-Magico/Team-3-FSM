@@ -7,6 +7,7 @@
   import Cargando from '$lib/components/Cargando.svelte';
   import EstadoBadge from '$lib/components/EstadoBadge.svelte';
   import { goto } from '$app/navigation';
+  import { page as paginaStore } from '$app/stores';
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { authStore } from '$lib/stores/auth.store';
@@ -23,7 +24,18 @@
   let loading = $state(true);
   let errorMsg = $state('');
   let aviso = $state('');
-  let filtroEstado = $state('');
+  // Valores del filtro de estado. SC-242: la tarjeta del dashboard enlaza con
+  // `?estado=ABIERTO,EN_PROGRESO`; un valor que no esta en la lista se ignora.
+  const OPCIONES_ESTADO = [
+    { valor: '', texto: 'Todos' },
+    { valor: 'ABIERTO,EN_PROGRESO', texto: 'Abiertos y en progreso' },
+    { valor: 'ABIERTO', texto: 'ABIERTO' },
+    { valor: 'EN_PROGRESO', texto: 'EN_PROGRESO' },
+    { valor: 'DERIVADO_OT', texto: 'DERIVADO_OT' },
+    { valor: 'RESUELTO', texto: 'RESUELTO' },
+  ];
+  const estadoDelEnlace = get(paginaStore).url.searchParams.get('estado') ?? '';
+  let filtroEstado = $state(OPCIONES_ESTADO.some((o) => o.valor === estadoDelEnlace) ? estadoDelEnlace : '');
 
   let categorias = $state<CategoriaFalla[]>([]);
   let mostrarNuevo = $state(false);
@@ -203,11 +215,9 @@
       onchange={() => cambiarPagina(1)}
       class="border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 bg-white"
     >
-      <option value="">Todos</option>
-      <option>ABIERTO</option>
-      <option>EN_PROGRESO</option>
-      <option>DERIVADO_OT</option>
-      <option>RESUELTO</option>
+      {#each OPCIONES_ESTADO as o (o.valor)}
+        <option value={o.valor}>{o.texto}</option>
+      {/each}
     </select>
   </div>
 

@@ -35,6 +35,8 @@ export interface IndicadoresDashboard {
   ot_sin_reagendar_30_dias: number;
   ot_completadas_hoy: number;
   tiempo_promedio_cierre: number | null;
+  /** SC-242: tickets ABIERTO y EN_PROGRESO, y cuantos tienen el SLA vencido. */
+  tickets_abiertos?: { total: number; sla_vencido: number };
   fecha_actualizacion: string;
 }
 
