@@ -43,6 +43,7 @@ describe('login (SC-168)', () => {
       id_usuario: 7,
       id_empresa: 1,
       nombre_usuario: 'tecnico.uno',
+      nombre_completo: 'Técnico Uno',
       password_hash: HASH,
       activo: true,
       acceso_pendiente: false,
@@ -156,7 +157,7 @@ describe('login (SC-168)', () => {
 
       const r = await entrar();
 
-      expect(firmado).toEqual({ userId: 7, nombre_usuario: 'tecnico.uno', rol: 'JEFE_TECNICO', id_empresa: 2, version_sesion: 9 });
+      expect(firmado).toEqual({ userId: 7, nombre_usuario: 'tecnico.uno', nombre_completo: 'Técnico Uno', rol: 'JEFE_TECNICO', id_empresa: 2, version_sesion: 9 });
       expect(r).toMatchObject({ rol: 'JEFE_TECNICO', id_empresa: 2 });
     });
 
