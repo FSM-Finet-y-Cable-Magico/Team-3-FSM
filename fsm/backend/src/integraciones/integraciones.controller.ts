@@ -199,6 +199,20 @@ export class IntegracionesController {
     return this.ok(await this.svc.cierre(req.apiScope, +id, +id_empresa));
   }
 
+  /**
+   * SC-255: cuantas OT activas tiene un tecnico, para que G8 avise antes de
+   * desactivar su cuenta o quitarle el perfil. La reasignacion se hace en
+   * Terreno, en la lista de `url_listado`.
+   */
+  @Get('tecnicos/:id_usuario/ot-activas')
+  async otActivas(
+    @Req() req: ConScope,
+    @Param('id_usuario') id_usuario: string,
+    @Query('id_empresa') id_empresa: string,
+  ) {
+    return this.ok(await this.svc.otActivas(req.apiScope, +id_usuario, +id_empresa));
+  }
+
   // ---- catálogo / clientes ----
 
   @Get('categorias-falla')

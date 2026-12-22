@@ -2424,3 +2424,49 @@ test.describe('armarBloqueHorario: la hora elegida no se corre', () => {
     expect(armarBloqueHorario('10', '4', '2027', '')).toBeUndefined();
   });
 });
+
+test('SC-255: el enlace del CRM sobrevive al login y deja reasignar las OT activas del tecnico', async ({ page }) => {
+  const registro = await preparar(page);
+  registro.tecnicos = [{ id_usuario: 7, nombre_completo: 'Técnico de prueba' }, { id_usuario: 9, nombre_completo: 'Otro técnico' }];
+  let activas = [{ ...ot, id_ot: 1 }, { ...ot, id_ot: 2, estado: 'PENDIENTE_CLIENTE_AUSENTE' }];
+  const pedidos: { filtros: string; empresa?: string }[] = [];
+  await page.route('http://127.0.0.1:3000/api/ordenes?*', route => {
+    pedidos.push({ filtros: new URL(route.request().url()).search, empresa: route.request().headers()['x-empresa-activa'] });
+    return route.fulfill({ json: { data: activas, page: 1, limit: 20, total: activas.length } });
+  });
+  await page.route('http://127.0.0.1:3000/api/ordenes/1/reasignar', route => {
+    activas = activas.filter(o => o.id_ot !== 1);
+    return route.fallback();
+  });
+
+  // Sin sesion: pasa por el login y vuelve a la lista pedida, no al dashboard.
+  await page.goto('/admin/ot?activas=1&id_tecnico=7&id_empresa=2');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Mostrar contraseña' }).click();
+    await expect(page.getByRole('button', { name: 'Ocultar contraseña' })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10000 });
+  await page.locator('#nombre_usuario').fill('admin.prueba');
+  await page.getByLabel('Contraseña', { exact: true }).fill('PruebaLocal123!');
+  await page.getByRole('button', { name: 'Ingresar al Sistema' }).click();
+  await expect(page).toHaveURL(/activas=1&id_tecnico=7/);
+
+  // La empresa del enlace, no la de la cuenta.
+  await expect(page.getByText('Órdenes activas de Técnico de prueba')).toBeVisible();
+  expect(pedidos.at(-1)).toMatchObject({ filtros: expect.stringMatching(/id_tecnico=7.*activas=true/), empresa: '2' });
+
+  // Cliente ausente no se puede reasignar: el Controlador lo rechaza.
+  const boton = page.getByRole('button', { name: 'Reasignar' });
+  await expect(boton).toHaveCount(1);
+  await expect(boton).toBeDisabled();
+  await expect(page.getByLabel('Reasignar a').getByRole('option')).toHaveText(['Elegir técnico…', 'Otro técnico']);
+  await page.getByLabel('Reasignar a').selectOption('9');
+  await boton.click();
+  await expect(page.getByText('OT #1 reasignada.')).toBeVisible();
+  expect(registro.reasignaciones).toEqual([{ id_ot: 1, id_tecnico: 9 }]);
+  await expect(boton).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Ver todas' }).click();
+  await expect(page).toHaveURL(/\/admin\/ot$/);
+  await expect.poll(() => pedidos.at(-1)?.filtros).not.toContain('activas');
+});

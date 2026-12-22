@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { authStore } from '$lib/stores/auth.store';
+  import { elegirEmpresa } from '$lib/stores/empresa-activa.store';
   import { page as paginaActual } from '$app/stores';
   import * as ordenesApi from '$lib/api/ordenes.api';
   import EstadoBadge from '$lib/components/EstadoBadge.svelte';
@@ -24,6 +25,12 @@
   let filtroEstado = $state('');
   let filtroTipo = $state('');
   let filtroPrioridad = $state('');
+  // SC-255: OT activas de un tecnico. Se llega desde el aviso del CRM.
+  let idTecnicoActivas = $state<number | null>(null);
+  let tecnicos = $state<ordenesApi.Tecnico[]>([]);
+  let idNuevoTecnico = $state('');
+  let reasignando = $state<number | null>(null);
+  let aviso = $state('');
 
   onMount(() => {
     authStore.checkAuth();
@@ -46,7 +53,19 @@
     filtroEstado = params.get('estado') ?? '';
     filtroTipo = params.get('tipo_ot') ?? '';
     filtroPrioridad = params.get('prioridad') ?? '';
+    if (params.get('activas') === '1') idTecnicoActivas = Number(params.get('id_tecnico')) || null;
+    // El enlace dice de que empresa son las OT. Sin esto, un ADMIN que trabaja
+    // con la otra veria la lista vacia y creeria que no queda nada pendiente.
+    const empresa = Number(params.get('id_empresa'));
+    if (rol === 'ADMIN' && Number.isInteger(empresa) && empresa > 0) {
+      elegirEmpresa(empresa === state.usuario?.id_empresa ? null : empresa);
+    }
     cargarOTs();
+    if (idTecnicoActivas !== null) {
+      ordenesApi.listarTecnicos(token)
+        .then((lista) => { tecnicos = lista.filter((t) => t.id_usuario !== idTecnicoActivas); })
+        .catch(() => { errorMsg = 'No se pudo cargar la lista de técnicos. Recargue para reasignar.'; });
+    }
   });
 
   async function cargarOTs() {
@@ -57,6 +76,8 @@
         estado: filtroEstado || undefined,
         tipo_ot: filtroTipo || undefined,
         prioridad: filtroPrioridad || undefined,
+        id_tecnico: idTecnicoActivas ?? undefined,
+        activas: idTecnicoActivas !== null || undefined,
         page,
         limit,
       });
@@ -77,6 +98,34 @@
   function formatFecha(fecha?: string): string {
     if (!fecha) return '—';
     return new Date(fecha).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  const nombreTecnico = $derived(ots[0]?.tecnico?.nombre_completo ?? `el técnico #${idTecnicoActivas}`);
+  // Las que acepta el Controlador. Una en cliente ausente se reagenda primero.
+  const sePuedeReasignar = (estado: string) => estado === 'ASIGNADA' || estado === 'EN_CURSO';
+
+  async function reasignar(ot: ordenesApi.OT) {
+    reasignando = ot.id_ot;
+    aviso = '';
+    let fallo = '';
+    try {
+      await ordenesApi.reasignarTecnico(token, ot.id_ot, Number(idNuevoTecnico));
+      aviso = `OT #${ot.id_ot} reasignada.`;
+      // La que se fue puede haber sido la ultima de la pagina.
+      if (ots.length === 1 && page > 1) page -= 1;
+    } catch (err) {
+      fallo = err instanceof Error ? err.message : 'No se pudo reasignar';
+    }
+    await cargarOTs();
+    if (fallo) errorMsg = fallo;
+    reasignando = null;
+  }
+
+  // Sin esto, al recargar volveria el filtro que se acaba de quitar.
+  function quitarTecnico() {
+    idTecnicoActivas = null;
+    goto('/admin/ot', { replaceState: true });
+    aplicarFiltros();
   }
 
   const esJefeOAdmin = $derived(rol === 'ADMIN' || rol === 'JEFE_TECNICO');
@@ -105,6 +154,29 @@
     </a>
   {/if}
 </div>
+
+{#if idTecnicoActivas !== null}
+  <div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
+    <div class="text-sm text-blue-900">
+      <p>Órdenes activas de <strong>{nombreTecnico}</strong>. Reasígnelas antes de desactivar su cuenta.</p>
+      {#if aviso}<p role="status" class="mt-1 font-medium">{aviso}</p>{/if}
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <label for="nuevo-tecnico" class="text-sm font-medium text-blue-900">Reasignar a</label>
+      <select
+        id="nuevo-tecnico"
+        bind:value={idNuevoTecnico}
+        class="border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+      >
+        <option value="">Elegir técnico…</option>
+        {#each tecnicos as t (t.id_usuario)}
+          <option value={String(t.id_usuario)}>{t.nombre_completo}</option>
+        {/each}
+      </select>
+      <button onclick={quitarTecnico} class="btn btn-secundario btn-chico">Ver todas</button>
+    </div>
+  </div>
+{/if}
 
 <!-- Filtros (solo JT/ADMIN) -->
 {#if esJefeOAdmin}
@@ -247,6 +319,19 @@
                     {ot.dias_sin_reagendar ?? 0} dias sin reagendar
                   {/if}
                 </p>
+              {/if}
+              {#if idTecnicoActivas !== null}
+                {#if sePuedeReasignar(ot.estado)}
+                  <button
+                    onclick={() => reasignar(ot)}
+                    disabled={!idNuevoTecnico || reasignando !== null}
+                    class="btn btn-primario btn-chico mr-2"
+                  >
+                    {reasignando === ot.id_ot ? 'Reasignando…' : 'Reasignar'}
+                  </button>
+                {:else}
+                  <p class="mb-1 text-xs text-slate-500">Reagende para poder reasignarla</p>
+                {/if}
               {/if}
               <button
                 onclick={() => goto(`/admin/ot/${ot.id_ot}`)}

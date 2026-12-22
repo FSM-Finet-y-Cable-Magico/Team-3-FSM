@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -54,6 +55,8 @@ export class OrdenesController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('mi_dia') mi_dia?: string,
+    @Query('id_tecnico') id_tecnico?: string,
+    @Query('activas') activas?: string,
   ) {
     const filtros: Record<string, unknown> = {
       estado,
@@ -74,6 +77,16 @@ export class OrdenesController {
       filtros.dia_hasta = hasta;
     }
 
+    // SC-255: las OT activas de un tecnico, para reasignarlas antes de
+    // desactivar su cuenta.
+    if (activas === 'true' || activas === '1') filtros.activas = true;
+    if (id_tecnico) {
+      const id = Number(id_tecnico);
+      if (!Number.isInteger(id) || id <= 0) throw new BadRequestException('id_tecnico inválido');
+      filtros.id_tecnico = id;
+    }
+
+    // Va al final a proposito: un tecnico ve solo las suyas, pida lo que pida.
     if (user.rol === 'TECNICO') {
       filtros.id_tecnico = user.userId;
     }
